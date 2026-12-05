@@ -194,6 +194,9 @@ img { display: block; }
 :root[data-button-alignment="center"] .home-hero-actions,
 :root[data-button-alignment="center"] .home-contact-actions,
 :root[data-button-alignment="center"] .payment-result-actions { justify-content:center; }
+:root[data-button-alignment="start"] .home-hero-actions,
+:root[data-button-alignment="start"] .home-contact-actions,
+:root[data-button-alignment="start"] .payment-result-actions { justify-content:flex-start; }
 :root[data-button-alignment="end"] .home-hero-actions,
 :root[data-button-alignment="end"] .home-contact-actions,
 :root[data-button-alignment="end"] .payment-result-actions { justify-content:flex-end; }
