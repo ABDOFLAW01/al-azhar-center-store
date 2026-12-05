@@ -7,6 +7,10 @@
     {
       "source": "/api/:apiPath*",
       "destination": "/api?__api_path=:apiPath*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
