@@ -9,6 +9,8 @@ export const defaultStoreSettings: Record<string, string> = {
   store_map_url: 'https://maps.app.goo.gl/n78L79Ru6HRC6uP3A',
   store_address: 'الإدارة التعليمية، شارع الإدارة التعليمية والسنترال، مدينة شبين القناطر، محافظة القليوبية 6335231',
   site_accent_color: '#1f5d3a',
+  site_button_shape: 'rounded',
+  site_button_alignment: 'start',
   home_kicker: 'أقسام متنوعة تحت سقف واحد',
   home_title: 'سنتر متعدد الأقسام',
   home_emphasis: 'مختص بكل ما يخص الأزهر',

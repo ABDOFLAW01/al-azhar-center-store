@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { NestFactory } from '@nestjs/core'
 import { AppModule } from '../src/app.module'
+import { DatabaseService } from '../src/database/database.service'
 import { test } from 'node:test'
 
 test('chatbot retries transient provider outages and connection failures', async () => {
@@ -17,6 +18,7 @@ test('chatbot retries transient provider outages and connection failures', async
   const originalFetch = globalThis.fetch
   const providerUrl = 'https://gemini.test/chat/completions'
   let providerRequests = 0
+  let providerCatalogPrompt = ''
 
   process.env.AZHAR_STORE_DB = join(directory, 'test.sqlite')
   process.env.CHATBOT_API_KEY = 'test-key'
@@ -25,6 +27,8 @@ test('chatbot retries transient provider outages and connection failures', async
   globalThis.fetch = (async (input, init) => {
     if (String(input) === providerUrl) {
       providerRequests += 1
+      const requestBody = JSON.parse(String(init?.body)) as { messages?: Array<{ content?: string }> }
+      providerCatalogPrompt = requestBody.messages?.[0]?.content ?? ''
       if (providerRequests <= 3) return new Response('temporary outage', { status: 503, headers: { 'Retry-After': '0' } })
       if (providerRequests === 5) {
         const cause = Object.assign(new Error('socket reset'), { code: 'ECONNRESET' })
@@ -42,6 +46,20 @@ test('chatbot retries transient provider outages and connection failures', async
   try {
     await app.listen(0, '127.0.0.1')
     const address = app.getHttpServer().address() as AddressInfo
+    const database = app.get(DatabaseService)
+    const category = database.db.prepare('SELECT id FROM categories LIMIT 1').get() as { id: string }
+    const insertProduct = database.db.prepare(`
+      INSERT INTO products (id,category_id,name,description,price,stock,created_at)
+      VALUES (?,?,?,?,?,?,?)
+    `)
+    for (let index = 1; index <= 101; index += 1) {
+      insertProduct.run(`catalog-${index}`, category.id, `Catalog item ${String(index).padStart(3, '0')}`, '', index, 5, new Date().toISOString())
+    }
+    database.db.prepare(`
+      INSERT INTO products (id,category_id,name,description,price,stock,is_active,created_at)
+      VALUES (?,?,?,?,?,?,?,?)
+    `).run('hidden-catalog-item', category.id, 'Hidden product', '', 1, 1, 0, new Date().toISOString())
+
     async function sendMessage() {
       const response = await originalFetch(`http://127.0.0.1:${address.port}/api/chatbot/message`, {
         method: 'POST',
@@ -54,6 +72,8 @@ test('chatbot retries transient provider outages and connection failures', async
     const afterProvider503 = await sendMessage()
     assert.equal(afterProvider503.response.status, 201)
     assert.equal(afterProvider503.data.reply, 'أهلاً بك')
+    assert.match(providerCatalogPrompt, /"name":"Catalog item 101"/)
+    assert.doesNotMatch(providerCatalogPrompt, /"name":"Hidden product"/)
 
     const afterConnectionReset = await sendMessage()
     assert.equal(afterConnectionReset.response.status, 201)

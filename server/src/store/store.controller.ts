@@ -8,7 +8,7 @@ import { saveMedia } from '../database/media.js'
 import { PaymentsService, type PaymobTransaction } from '../payments/payments.service.js'
 
 const editableSettings = new Set([
-  'store_name','store_location','store_whatsapp','store_email','store_facebook','store_instagram','store_youtube','store_map_url','store_address','site_accent_color',
+  'store_name','store_location','store_whatsapp','store_email','store_facebook','store_instagram','store_youtube','store_map_url','store_address','site_accent_color','site_button_shape','site_button_alignment',
   'home_kicker','home_title','home_emphasis','home_description','home_primary_button','home_secondary_button',
   'home_image_main','home_image_side','home_image_bottom',
   'home_departments_eyebrow','home_departments_title','home_departments_description',
@@ -465,6 +465,12 @@ export class StoreController {
       }
       if (key === 'site_accent_color' && !/^#[0-9a-f]{6}$/i.test(cleanValue)) {
         throw new BadRequestException('لون الموقع غير صحيح')
+      }
+      if (key === 'site_button_shape' && !['square','rounded','pill'].includes(cleanValue)) {
+        throw new BadRequestException('شكل الزر غير صحيح')
+      }
+      if (key === 'site_button_alignment' && !['start','center','end'].includes(cleanValue)) {
+        throw new BadRequestException('محاذاة الأزرار غير صحيحة')
       }
       if (key === 'store_whatsapp' && cleanValue) {
         const digits = cleanValue.replace(/\D/g, '')

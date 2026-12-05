@@ -58,7 +58,6 @@ export class ChatbotController {
       FROM products p JOIN categories c ON c.id=p.category_id
       WHERE p.is_active=1
       ORDER BY p.is_featured DESC,p.name
-      LIMIT 100
     `).all()
 
     const requestCompletion = () => fetch(apiUrl, {

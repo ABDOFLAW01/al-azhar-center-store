@@ -101,6 +101,30 @@ const accentPresets = [
 ]
 
 const englishTranslations: Record<string, string> = {
+  'الكتالوج': 'Catalog',
+  'هذه المنتجات المنشورة هي مرجع المساعد الذكي للأسعار والتوافر. أي منتج مخفي أو غير موجود هنا لن يستخدمه المساعد.': 'These published products are the AI assistant’s source for prices and availability. Hidden products and products not listed here are not used by the assistant.',
+  'صفحة الكتالوج': 'Catalog page',
+  'المنتجات التي يراها المساعد': 'Products the assistant can see',
+  'مظهر الأزرار': 'Button appearance',
+  'شكل الزر': 'Button shape',
+  'محاذاة الأزرار الرئيسية': 'Main button alignment',
+  'مستدير': 'Rounded',
+  'دائري': 'Pill',
+  'مربع': 'Square',
+  'بداية السطر': 'Start',
+  'المنتصف': 'Center',
+  'نهاية السطر': 'End',
+  'نظرة عامة': 'Overview',
+  'منتجات منشورة': 'Published products',
+  'منتج ظاهر': 'published products',
+  'نفد المخزون': 'Out of stock',
+  'المخزون': 'Stock',
+  'تحتاج إعادة طلب': 'Low stock',
+  'تصنيفات': 'Categories',
+  'طلبات قيد المتابعة': 'Open orders',
+  'إضافة منتج': 'Add product',
+  'إدارة التصنيفات': 'Manage categories',
+  'تعديل الموقع': 'Edit website',
   'أضف أي عدد تحتاجه من الصور أو الأقسام؛ ستظهر العناصر المنشورة في صفحة «عن المركز».': 'Add as many photos or sections as you need. Published items appear on the About page.',
   'إدارة معرض الصور والأقسام': 'Manage the photo gallery and sections',
   'إضافة أو تعديل منتج': 'Add or edit a product',
@@ -579,7 +603,7 @@ export default function App() {
   const [adminOrders, setAdminOrders] = useState<any[]>([])
   const [adminProducts, setAdminProducts] = useState<Product[]>([])
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({})
-  const [adminTab, setAdminTab] = useState<'orders'|'products'|'categories'|'settings'|'content'|'users'>('orders')
+  const [adminTab, setAdminTab] = useState<'overview'|'orders'|'products'|'categories'|'settings'|'content'|'users'|'catalog'>('overview')
   const [editingCategoryId, setEditingCategoryId] = useState('')
   const [adminUsers, setAdminUsers] = useState<AdminAccount[]>([])
   const [siteContent, setSiteContent] = useState<SiteContentItem[]>([])
@@ -607,7 +631,7 @@ export default function App() {
     about: language === 'ar' ? 'عن المتجر' : 'About',
     contact: language === 'ar' ? 'تواصل معنا' : 'Contact',
     shop: language === 'ar' ? 'تصفح الآن' : 'Shop now',
-    catalog: language === 'ar' ? 'التصنيفات' : 'Categories',
+    catalog: language === 'ar' ? 'الكتالوج' : 'Catalog',
     all: language === 'ar' ? 'كل المنتجات' : 'All products',
     noResults: language === 'ar' ? 'لا توجد منتجات مطابقة' : 'No matching products',
     add: language === 'ar' ? 'أضف للسلة' : 'Add to cart',
@@ -629,6 +653,12 @@ export default function App() {
   const siteAccentColor = /^#[0-9a-f]{6}$/i.test(storeSettings.site_accent_color || '') ? storeSettings.site_accent_color : '#1f5d3a'
   const hasSavedPersonalAccent = user && user.accent_color.toLowerCase() !== '#1f5d3a'
   const appliedAccentColor = user && (accentColorDirty || hasSavedPersonalAccent) ? accentColor : siteAccentColor
+  const buttonShape = ['square', 'rounded', 'pill'].includes(storeSettings.site_button_shape || '')
+    ? storeSettings.site_button_shape
+    : 'rounded'
+  const buttonAlignment = ['start', 'center', 'end'].includes(storeSettings.site_button_alignment || '')
+    ? storeSettings.site_button_alignment
+    : 'start'
 
   useEffect(() => {
     Promise.all([api('/api/categories'), api('/api/products'), api('/api/auth/me'), api('/api/settings'), api('/api/site-sections'), api('/api/payments/options')])
@@ -702,11 +732,13 @@ export default function App() {
     document.documentElement.style.setProperty('--brand', appliedAccentColor)
     document.documentElement.style.setProperty('--brand-foreground', foregroundFor(appliedAccentColor))
     document.documentElement.style.setProperty('--font-scale', fontScale === 'small' ? '0.9' : fontScale === 'large' ? '1.1' : fontScale === 'xlarge' ? '1.2' : '1')
+    document.documentElement.dataset.buttonShape = buttonShape
+    document.documentElement.dataset.buttonAlignment = buttonAlignment
     localStorage.setItem('al-azhar-theme', theme)
     localStorage.setItem('al-azhar-language', language)
     localStorage.setItem('al-azhar-accent-color', accentColor)
     localStorage.setItem('al-azhar-font-scale', fontScale)
-  }, [theme, language, accentColor, appliedAccentColor, fontScale])
+  }, [theme, language, accentColor, appliedAccentColor, fontScale, buttonShape, buttonAlignment])
 
   useEffect(() => {
     if (user) {
@@ -725,7 +757,7 @@ export default function App() {
       const path = window.location.pathname
       if (path === '/contact') setView('contact')
       else if (path === '/about') setView('about')
-      else if (path === '/shop') setView('shop')
+      else if (path === '/shop' || path === '/catalog') setView('shop')
       else if (path === '/payment-result') {
         const parameters = new URLSearchParams(window.location.search)
         setPaymentResultOrderId(parameters.get('order_ref') || parameters.get('merchant_order_id') || parameters.get('order_id') || '')
@@ -735,7 +767,7 @@ export default function App() {
       else if (path.startsWith('/product/')) {
         const id = decodeURIComponent(path.split('/')[2] || '')
         if (id) {
-          api(`/api/products/${id}`).then((product) => { setSelectedProduct(product); setView('product') }).catch(() => { setView('shop'); window.history.replaceState({},'','/shop') })
+          api(`/api/products/${id}`).then((product) => { setSelectedProduct(product); setView('product') }).catch(() => { setView('shop'); window.history.replaceState({},'','/catalog') })
         }
       } else setView('home')
     }
@@ -800,7 +832,7 @@ export default function App() {
   function openShop() {
     setActiveCategory('all')
     setSearch('')
-    navigate('/shop', 'shop')
+    navigate('/catalog', 'shop')
   }
 
   async function openProduct(product: Product) {
@@ -889,13 +921,13 @@ export default function App() {
         window.location.assign(order.checkoutUrl)
         return
       }
-      setOrderId(order.id); setCart([]); navigate('/shop','shop'); notify('تم تسجيل الطلب بنجاح')
+      setOrderId(order.id); setCart([]); navigate('/catalog','shop'); notify('تم تسجيل الطلب بنجاح')
     } catch (error) { notify((error as Error).message) }
   }
 
   async function logout() {
     await api('/api/auth/logout', { method: 'POST' })
-    setUser(null); navigate('/shop','shop')
+    setUser(null); navigate('/catalog','shop')
   }
 
   async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
@@ -1257,7 +1289,7 @@ export default function App() {
         </label>
         <nav>
           <button className={`nav-button ${view === 'home' ? 'current' : ''}`} onClick={() => navigate('/','home')}>{copy.home}</button>
-          <button className={`nav-button ${view === 'shop' ? 'current' : ''}`} onClick={openShop}>{language === 'ar' ? 'المتجر' : 'Store'}</button>
+          <button className={`nav-button ${view === 'shop' ? 'current' : ''}`} onClick={openShop}>{copy.catalog}</button>
           <button className="nav-button" onClick={() => navigate('/about','about')}>{copy.about}</button>
           <button className="nav-button" onClick={() => navigate('/contact','contact')}>{copy.contact}</button>
           <button className="icon-button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} title={tx('تغيير المظهر')}>{theme === 'light' ? '☾' : '☀'}</button>
@@ -1280,7 +1312,7 @@ export default function App() {
           {mobileMenuOpen && (
             <div className="mobile-menu">
               <button onClick={() => navigate('/', 'home')}>{copy.home}</button>
-              <button onClick={openShop}>{language === 'ar' ? 'المتجر' : 'Store'}</button>
+              <button onClick={openShop}>{copy.catalog}</button>
               <button onClick={() => navigate('/about', 'about')}>{copy.about}</button>
               <button onClick={() => navigate('/contact', 'contact')}>{copy.contact}</button>
               {user
@@ -1412,6 +1444,10 @@ export default function App() {
                 <div><span>{products.length ? (language === 'ar' ? 'منتجات مختارة' : 'Featured products') : (language === 'ar' ? 'أصناف المركز' : 'Store categories')}</span><h2>{search ? (language === 'ar' ? 'نتائج البحث' : 'Search results') : activeCategory === 'all' ? (products.length ? (language === 'ar' ? 'جديدنا لك' : 'New arrivals') : (language === 'ar' ? 'تعرّف على أصنافنا' : 'Explore our categories')) : categories.find((category) => category.id === activeCategory)?.name}</h2></div>
                 <small>{filtered.length} {language === 'ar' ? 'منتج' : 'products'}</small>
               </div>
+              <div className="catalog-source-note">
+                <span aria-hidden="true">✦</span>
+                <p>{tx('هذه المنتجات المنشورة هي مرجع المساعد الذكي للأسعار والتوافر. أي منتج مخفي أو غير موجود هنا لن يستخدمه المساعد.')}</p>
+              </div>
               {filtered.length === 0 ? (
                 <div className={products.length === 0 && !search ? 'empty empty-store' : 'empty'}>
                   {products.length === 0 && !search ? (
@@ -1535,7 +1571,7 @@ export default function App() {
 
       {view === 'product' && selectedProduct && (
         <main className="page product-page">
-          <button className="back-button" onClick={() => navigate('/shop','shop')}>← {language === 'ar' ? 'العودة للمتجر' : 'Back to store'}</button>
+          <button className="back-button" onClick={() => navigate('/catalog','shop')}>← {language === 'ar' ? 'العودة للمتجر' : 'Back to store'}</button>
           <div className="product-detail">
             <div className="product-detail-image"><ProductArt product={selectedProduct} large language={language} /></div>
             <div className="product-detail-info">
@@ -1699,13 +1735,62 @@ export default function App() {
         <main className="page admin-page">
           <div className="page-title"><span>{language === 'ar' ? 'إدارة المتجر' : 'Store management'}</span><h1>{language === 'ar' ? 'لوحة التحكم' : 'Dashboard'}</h1></div>
           <nav className="admin-tabs">
+            <button className={adminTab === 'overview' ? 'active' : ''} onClick={() => setAdminTab('overview')}>{tx('نظرة عامة')}</button>
             <button className={adminTab === 'orders' ? 'active' : ''} onClick={() => setAdminTab('orders')}>{language === 'ar' ? 'الطلبات' : 'Orders'}</button>
             <button className={adminTab === 'products' ? 'active' : ''} onClick={() => setAdminTab('products')}>{language === 'ar' ? 'المنتجات' : 'Products'}</button>
+            <button className={adminTab === 'catalog' ? 'active' : ''} onClick={() => setAdminTab('catalog')}>{tx('الكتالوج')}</button>
             <button className={adminTab === 'categories' ? 'active' : ''} onClick={() => setAdminTab('categories')}>{language === 'ar' ? 'التصنيفات' : 'Categories'}</button>
             <button className={adminTab === 'settings' ? 'active' : ''} onClick={() => setAdminTab('settings')}>{language === 'ar' ? 'إعدادات الموقع' : 'Store settings'}</button>
             <button className={adminTab === 'content' ? 'active' : ''} onClick={() => setAdminTab('content')}>{language === 'ar' ? 'محتوى الصفحات' : 'Page content'}</button>
             <button className={adminTab === 'users' ? 'active' : ''} onClick={() => setAdminTab('users')}>{language === 'ar' ? 'الحسابات' : 'Accounts'}</button>
           </nav>
+
+          {adminTab === 'overview' && (
+            <section className="admin-overview">
+              <div className="admin-metrics">
+                {[
+                  [tx('طلبات قيد المتابعة'), adminOrders.filter((order) => ['PENDING', 'CONFIRMED', 'SHIPPED'].includes(order.status)).length, '↗'],
+                  [tx('منتجات منشورة'), adminProducts.filter((product) => product.is_active === 1).length, '▣'],
+                  [tx('تحتاج إعادة طلب'), adminProducts.filter((product) => product.is_active === 1 && product.stock <= 5).length, '⚑'],
+                  [tx('تصنيفات'), categories.length, '▤'],
+                ].map(([label, value, icon]) => (
+                  <article className="admin-metric-card" key={String(label)}>
+                    <span aria-hidden="true">{icon}</span><small>{label}</small><strong>{value}</strong>
+                  </article>
+                ))}
+              </div>
+              <section className="admin-quick-actions">
+                <div><h2>{language === 'ar' ? 'إدارة سريعة' : 'Quick actions'}</h2><p>{language === 'ar' ? 'انتقل مباشرة إلى أكثر أدوات المتجر استخدامًا.' : 'Jump straight to frequently used store controls.'}</p></div>
+                <button onClick={() => setAdminTab('products')}>{tx('إضافة منتج')}<span aria-hidden="true">＋</span></button>
+                <button onClick={() => setAdminTab('orders')}>{language === 'ar' ? 'مراجعة الطلبات' : 'Review orders'}<span aria-hidden="true">→</span></button>
+                <button onClick={() => setAdminTab('categories')}>{tx('إدارة التصنيفات')}<span aria-hidden="true">→</span></button>
+                <button onClick={() => setAdminTab('settings')}>{tx('تعديل الموقع')}<span aria-hidden="true">→</span></button>
+              </section>
+            </section>
+          )}
+
+          {adminTab === 'catalog' && (
+            <section className="admin-ai-catalog">
+              <div className="admin-catalog-heading">
+                <div><span className="section-eyebrow">{tx('الكتالوج')}</span><h2>{tx('المنتجات التي يراها المساعد')}</h2></div>
+                <button className="admin-save" onClick={() => navigate('/catalog', 'shop')}>{tx('صفحة الكتالوج')}<span aria-hidden="true">↗</span></button>
+              </div>
+              <p>{tx('هذه المنتجات المنشورة هي مرجع المساعد الذكي للأسعار والتوافر. أي منتج مخفي أو غير موجود هنا لن يستخدمه المساعد.')}</p>
+              <div className="admin-catalog-count">{adminProducts.filter((product) => product.is_active === 1).length} {tx('منتج ظاهر')} · {adminProducts.filter((product) => product.is_active === 1 && product.stock > 0).length} {language === 'ar' ? 'متاح بالمخزون' : 'in stock'}</div>
+              {adminProducts.filter((product) => product.is_active === 1).length === 0
+                ? <div className="empty"><b>{tx("لا توجد منتجات")}</b><p>{language === 'ar' ? 'أضف منتجًا واجعله ظاهرًا للمتجر ليظهر في الكتالوج ويستخدمه المساعد.' : 'Add a product and publish it to list it in the catalog and make it available to the assistant.'}</p><button className="admin-save" onClick={() => setAdminTab('products')}>{tx('إضافة منتج')}</button></div>
+                : <div className="admin-ai-product-list">
+                    {adminProducts.filter((product) => product.is_active === 1).map((product) => (
+                      <article key={product.id}>
+                        <div><b>{tx(product.name)}</b><small>{tx(product.category_name || 'بدون تصنيف')} · {tx('المخزون')}: {product.stock}</small></div>
+                        <strong>{money(product.price, language)}</strong>
+                        <span className={product.stock > 0 ? 'status live' : 'status'}>{product.stock > 0 ? (language === 'ar' ? 'متاح' : 'In stock') : tx('نفد المخزون')}</span>
+                        <button onClick={() => setAdminTab('products')}>{tx('تعديل')}</button>
+                      </article>
+                    ))}
+                  </div>}
+            </section>
+          )}
 
           {adminTab === 'orders' && (
             adminOrders.length === 0 ? <div className="empty tall"><b>{tx("لا توجد طلبات حتى الآن")}</b></div> : (
@@ -1836,6 +1921,22 @@ export default function App() {
             <form className="admin-editor settings-editor" onSubmit={updateStoreSettings}>
               <h2>{tx("التحكم في محتوى وتصميم الموقع")}</h2>
               <p className="settings-intro">{tx("عدّل النصوص والصور وبيانات التواصل من هنا؛ التغييرات تظهر على الموقع بعد الحفظ.")}</p>
+
+              <fieldset className="settings-group wide">
+                <legend>{tx('مظهر الأزرار')}</legend>
+                <div className="form-grid">
+                  <label>{tx('شكل الزر')}
+                    <select name="site_button_shape" defaultValue={storeSettings.site_button_shape || 'rounded'}>
+                      <option value="square">{tx('مربع')}</option><option value="rounded">{tx('مستدير')}</option><option value="pill">{tx('دائري')}</option>
+                    </select>
+                  </label>
+                  <label>{tx('محاذاة الأزرار الرئيسية')}
+                    <select name="site_button_alignment" defaultValue={storeSettings.site_button_alignment || 'start'}>
+                      <option value="start">{tx('بداية السطر')}</option><option value="center">{tx('المنتصف')}</option><option value="end">{tx('نهاية السطر')}</option>
+                    </select>
+                  </label>
+                </div>
+              </fieldset>
 
               <fieldset className="settings-group wide">
                 <legend>{tx("هوية المركز والتواصل والفوتر")}</legend>
@@ -2075,9 +2176,12 @@ export default function App() {
           <section className="chat-panel">
             <header>
               <span className="chat-header-mark" aria-hidden="true">{tx("أز")}</span>
-              <div><b>{language === 'ar' ? 'مساعد سنتر الأزهر' : 'Al Azhar Center assistant'}</b><small>{language === 'ar' ? 'اسأل عن أقسام المركز' : 'Ask about our departments'}</small></div>
+              <div><b>{language === 'ar' ? 'مساعد سنتر الأزهر' : 'Al Azhar Center assistant'}</b><small>{language === 'ar' ? 'اسأل عن أقسام المركز والمنتجات' : 'Ask about our departments and products'}</small></div>
               <button onClick={() => setChatOpen(false)} aria-label={language === 'ar' ? 'إغلاق المساعد' : 'Close assistant'}>×</button>
             </header>
+            <button type="button" className="chat-catalog-link" onClick={() => { setChatOpen(false); openShop() }}>
+              {language === 'ar' ? 'تصفح الكتالوج الذي يعتمد عليه المساعد' : 'Browse the catalog used by the assistant'} <span aria-hidden="true">↗</span>
+            </button>
             <div className="chat-messages" aria-live="polite">
               {chatMessages.map((message,index) => (
                 <div className={`chat-message ${message.from}`} key={index}>
@@ -2122,7 +2226,7 @@ export default function App() {
           <div className="footer-link-column">
             <h2>{language === 'ar' ? 'تصفح الموقع' : 'Explore'}</h2>
             <button onClick={() => navigate('/','home')}>{copy.home}</button>
-            <button onClick={openShop}>{language === 'ar' ? 'المتجر' : 'Store'}</button>
+            <button onClick={openShop}>{copy.catalog}</button>
             <button onClick={() => navigate('/about','about')}>{copy.about}</button>
             <button onClick={() => navigate('/contact','contact')}>{copy.contact}</button>
           </div>
