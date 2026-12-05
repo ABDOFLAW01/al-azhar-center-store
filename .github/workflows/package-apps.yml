@@ -41,6 +41,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Set app version from release tag
+        run: node scripts/set-app-version.mjs
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -77,6 +79,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Set app version from release tag
+        run: node scripts/set-app-version.mjs
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

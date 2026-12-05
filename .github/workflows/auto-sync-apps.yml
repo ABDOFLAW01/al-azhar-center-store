@@ -1,0 +1,60 @@
+name: Automatically sync apps with website
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: auto-sync-apps-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Create app release for website update
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create version tag and dispatch app builds
+        uses: actions/github-script@v8
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const tags = await github.paginate(github.rest.repos.listTags, {
+              ...context.repo,
+              per_page: 100,
+            });
+            const versions = tags.flatMap(({ name }) => {
+              const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(name);
+              return match ? [{ name, parts: match.slice(1).map(Number) }] : [];
+            });
+            if (versions.length === 0) {
+              throw new Error('No semantic version tags found; cannot determine the next app release.');
+            }
+            versions.sort((left, right) => {
+              for (let index = 0; index < 3; index += 1) {
+                if (left.parts[index] !== right.parts[index]) {
+                  return right.parts[index] - left.parts[index];
+                }
+              }
+              return 0;
+            });
+            const [major, minor, patch] = versions[0].parts;
+            if (patch >= 999) {
+              throw new Error('Patch version reached 999; update the versioning policy before releasing.');
+            }
+            const nextTag = `v${major}.${minor}.${patch + 1}`;
+            await github.rest.git.createRef({
+              ...context.repo,
+              ref: `refs/tags/${nextTag}`,
+              sha: context.sha,
+            });
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo,
+              workflow_id: 'package-apps.yml',
+              ref: nextTag,
+            });
+            core.notice(`Dispatched Windows, Linux, and Android builds for ${nextTag}.`);
