@@ -117,8 +117,6 @@ const englishTranslations: Record<string, string> = {
   'نظرة عامة': 'Overview',
   'منتجات منشورة': 'Published products',
   'منتج ظاهر': 'published products',
-  'نفد المخزون': 'Out of stock',
-  'المخزون': 'Stock',
   'تحتاج إعادة طلب': 'Low stock',
   'تصنيفات': 'Categories',
   'طلبات قيد المتابعة': 'Open orders',
