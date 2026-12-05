@@ -119,6 +119,7 @@ const postgresSchema = `
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     price INTEGER NOT NULL CHECK (price >= 0),
+    price_on_request INTEGER NOT NULL DEFAULT 0 CHECK (price_on_request IN (0,1)),
     old_price INTEGER,
     stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
     image_url TEXT NOT NULL DEFAULT '',
@@ -177,6 +178,21 @@ const postgresSchema = `
     image_url TEXT NOT NULL DEFAULT '',
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_visible INTEGER NOT NULL DEFAULT 1 CHECK (is_visible IN (0,1)),
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS site_touch_counts (
+    day TEXT NOT NULL,
+    page TEXT NOT NULL,
+    target TEXT NOT NULL,
+    touch_count INTEGER NOT NULL DEFAULT 0 CHECK (touch_count >= 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (day,page,target)
+  );
+  CREATE TABLE IF NOT EXISTS chatbot_audit (
+    id TEXT PRIMARY KEY,
+    question TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    model TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
 `
@@ -243,6 +259,7 @@ export class PostgresAdapter implements DatabaseAdapter {
       ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT NOT NULL DEFAULT '';
       ALTER TABLE products ADD COLUMN IF NOT EXISTS brand TEXT NOT NULL DEFAULT '';
       ALTER TABLE products ADD COLUMN IF NOT EXISTS unit TEXT NOT NULL DEFAULT 'قطعة';
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS price_on_request INTEGER NOT NULL DEFAULT 0 CHECK (price_on_request IN (0,1));
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '';
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED';
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT NOT NULL DEFAULT '';

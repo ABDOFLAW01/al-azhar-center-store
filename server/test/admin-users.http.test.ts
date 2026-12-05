@@ -58,6 +58,26 @@ test('admin can disable and permanently delete customer accounts safely', async 
     const customerId = database.db.prepare('SELECT id FROM users WHERE email=?').get('customer@example.test') as { id: string }
     database.db.prepare("UPDATE users SET role='ADMIN' WHERE id=?").run(adminId.id)
 
+    const recordedTouch = await request('/api/analytics/touch', 'POST', { page: '/catalog', target: 'nav-button' })
+    assert.equal(recordedTouch.response.status, 201)
+    await request('/api/analytics/touch', 'POST', { page: '/catalog', target: 'nav-button' })
+    await request('/api/analytics/touch', 'POST', { page: '/about', target: 'home-primary-button' })
+    const unauthorizedAnalytics = await request('/api/admin/analytics/touches')
+    assert.equal(unauthorizedAnalytics.response.status, 403)
+    const touchAnalytics = await request('/api/admin/analytics/touches', 'GET', undefined, adminCookie)
+    assert.equal(touchAnalytics.data.total, 3)
+    assert.deepEqual(touchAnalytics.data.byPage.map((item: any) => [item.page, item.count]), [['/catalog', 2], ['/about', 1]])
+
+    database.db.prepare('INSERT INTO chatbot_audit (id,question,reply,model,created_at) VALUES (?,?,?,?,?)')
+      .run('audit-1', 'Question', 'Reply', 'test-model', new Date().toISOString())
+    const unauthorizedChatLogs = await request('/api/admin/chatbot/logs')
+    assert.equal(unauthorizedChatLogs.response.status, 403)
+    const chatLogs = await request('/api/admin/chatbot/logs', 'GET', undefined, adminCookie)
+    assert.equal(chatLogs.data.length, 1)
+    assert.equal(chatLogs.data[0].reply, 'Reply')
+    const clearedChatLogs = await request('/api/admin/chatbot/logs', 'DELETE', undefined, adminCookie)
+    assert.equal(clearedChatLogs.response.status, 200)
+
     const presenceBefore = await request('/api/admin/users', 'GET', undefined, adminCookie)
     assert.equal(presenceBefore.data.find((account: any) => account.id === customerId.id).is_online, 1)
     database.db.prepare('UPDATE sessions SET last_seen_at=? WHERE user_id=?')
@@ -81,6 +101,31 @@ test('admin can disable and permanently delete customer accounts safely', async 
       INSERT INTO products (id,category_id,name,description,price,stock,created_at)
       VALUES (?,?,?,?,?,?,?)
     `).run(productId, categoryId, 'Test item', '', 100, 3, new Date().toISOString())
+    const priceOnRequestProduct = await request('/api/admin/products', 'POST', {
+      name: 'Price on request item',
+      categoryId,
+      stock: 4,
+      isActive: true,
+    }, adminCookie)
+    assert.equal(priceOnRequestProduct.response.status, 201)
+    assert.equal(priceOnRequestProduct.data.price, 0)
+    assert.equal(priceOnRequestProduct.data.price_on_request, 1)
+    const publicProducts = await request('/api/products')
+    assert.equal(publicProducts.data.find((item: any) => item.id === priceOnRequestProduct.data.id).price_on_request, 1)
+    const orderWithoutPrice = await request('/api/orders', 'POST', {
+      customerName: 'Customer',
+      phone: '01000000000',
+      address: 'Test address',
+      city: 'Test city',
+      items: [{ id: priceOnRequestProduct.data.id, quantity: 1 }],
+    }, customerCookie)
+    assert.equal(orderWithoutPrice.response.status, 400)
+    const priceAdded = await request(`/api/admin/products/${priceOnRequestProduct.data.id}`, 'PATCH', {
+      price: 250,
+      priceOnRequest: false,
+    }, adminCookie)
+    assert.equal(priceAdded.data.price, 250)
+    assert.equal(priceAdded.data.price_on_request, 0)
 
     const paymentOptionsBeforeSetup = await request('/api/payments/options')
     assert.deepEqual(paymentOptionsBeforeSetup.data.methods, ['COD'])

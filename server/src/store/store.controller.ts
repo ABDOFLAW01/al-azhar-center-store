@@ -57,6 +57,26 @@ export class StoreController {
     return { ok: true, database: 'connected' }
   }
 
+  @Post('analytics/touch')
+  async recordTouch(@Body() body: { page?: unknown; target?: unknown }) {
+    const rawPage = typeof body.page === 'string' ? body.page.trim() : ''
+    const page = rawPage.startsWith('/product/') ? '/product/:id' : rawPage
+    const allowedPages = new Set(['/','/shop','/catalog','/about','/contact','/cart','/checkout','/account','/admin','/payment-result','/product/:id'])
+    const target = typeof body.target === 'string' ? body.target.trim() : ''
+    if (!allowedPages.has(page) || !/^[a-zA-Z0-9_-]+(?: [a-zA-Z0-9_-]+){0,2}$/.test(target)) {
+      throw new BadRequestException('بيانات التفاعل غير صحيحة')
+    }
+    const now = new Date()
+    await this.database.db.prepare(`
+      INSERT INTO site_touch_counts (day,page,target,touch_count,updated_at)
+      VALUES (?,?,?,1,?)
+      ON CONFLICT(day,page,target) DO UPDATE SET
+        touch_count=site_touch_counts.touch_count+1,
+        updated_at=excluded.updated_at
+    `).run(now.toISOString().slice(0,10),page,target,now.toISOString())
+    return { ok: true }
+  }
+
   @Get('categories')
   async categories() {
     return this.database.db.prepare('SELECT id,name,slug FROM categories ORDER BY sort_order').all()
@@ -326,10 +346,11 @@ export class StoreController {
       quantities.set(item.id, (quantities.get(item.id) ?? 0) + requestedQuantity)
     }
     for (const [productId, requestedQuantity] of quantities) {
-      const product = await this.database.db.prepare('SELECT id,name,price,stock,is_active FROM products WHERE id=?').get(productId) as {
-        id: string; name: string; price: number; stock: number; is_active: number
+      const product = await this.database.db.prepare('SELECT id,name,price,price_on_request,stock,is_active FROM products WHERE id=?').get(productId) as {
+        id: string; name: string; price: number; price_on_request: number; stock: number; is_active: number
       } | undefined
       if (!product || product.is_active !== 1) throw new BadRequestException('يوجد منتج غير متاح')
+      if (product.price_on_request === 1) throw new BadRequestException(`يرجى الاستفسار عن سعر ${product.name} قبل الطلب`)
       const quantity = Math.min(requestedQuantity, product.stock)
       if (quantity < 1) throw new BadRequestException(`نفد مخزون ${product.name}`)
       subtotal += product.price * quantity
@@ -622,6 +643,44 @@ export class StoreController {
     return this.database.db.prepare("SELECT * FROM orders WHERE status!='DELIVERED' ORDER BY created_at DESC").all()
   }
 
+  @Get('admin/analytics/touches')
+  async adminTouchAnalytics(@Req() req: Request) {
+    if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
+    const since = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0,10)
+    const total = await this.database.db.prepare(`
+      SELECT COALESCE(SUM(touch_count),0) AS count FROM site_touch_counts WHERE day>=?
+    `).get(since) as { count: number | string }
+    const byPage = await this.database.db.prepare(`
+      SELECT page,SUM(touch_count) AS count FROM site_touch_counts
+      WHERE day>=? GROUP BY page ORDER BY count DESC,page
+    `).all(since) as Array<{ page: string; count: number | string }>
+    const byTarget = await this.database.db.prepare(`
+      SELECT page,target,SUM(touch_count) AS count FROM site_touch_counts
+      WHERE day>=? GROUP BY page,target ORDER BY count DESC LIMIT 100
+    `).all(since) as Array<{ page: string; target: string; count: number | string }>
+    return {
+      since,
+      total: Number(total.count),
+      byPage: byPage.map((item) => ({ ...item, count: Number(item.count) })),
+      byTarget: byTarget.map((item) => ({ ...item, count: Number(item.count) })),
+    }
+  }
+
+  @Get('admin/chatbot/logs')
+  async adminChatbotLogs(@Req() req: Request) {
+    if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
+    return this.database.db.prepare(`
+      SELECT id,question,reply,model,created_at FROM chatbot_audit ORDER BY created_at DESC LIMIT 200
+    `).all()
+  }
+
+  @Delete('admin/chatbot/logs')
+  async deleteAdminChatbotLogs(@Req() req: Request) {
+    if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
+    await this.database.db.prepare('DELETE FROM chatbot_audit').run()
+    return { ok: true }
+  }
+
   @Patch('admin/orders/:id/status')
   async updateOrderStatus(@Req() req: Request, @Param('id') id: string, @Body() body: { status: string }) {
     if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
@@ -634,26 +693,37 @@ export class StoreController {
   @Post('admin/products')
   async createProduct(@Req() req: Request, @Body() body: any) {
     if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
-    if (!body.name || !body.categoryId || !body.price) throw new BadRequestException('بيانات المنتج غير مكتملة')
+    if (!body.name || !body.categoryId) throw new BadRequestException('بيانات المنتج غير مكتملة')
+    if (body.priceOnRequest != null && typeof body.priceOnRequest !== 'boolean') throw new BadRequestException('حالة السعر غير صحيحة')
+    const hasPrice = body.price != null && String(body.price).trim() !== ''
+    const price = hasPrice ? Number(body.price) : 0
+    if (hasPrice && (!Number.isFinite(price) || price < 0)) throw new BadRequestException('السعر يجب أن يكون رقمًا غير سالب')
+    const priceOnRequest = body.priceOnRequest === true || !hasPrice ? 1 : 0
     const id = randomUUID()
     await this.database.db.prepare(`
-      INSERT INTO products (id,category_id,name,description,price,old_price,stock,image_url,is_featured,is_active,sku,barcode,brand,unit,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    `).run(id,body.categoryId,body.name.trim(),String(body.description ?? '').trim(),Number(body.price),body.oldPrice ? Number(body.oldPrice) : null,Number(body.stock ?? 0),String(body.imageUrl ?? ''),body.featured ? 1 : 0,body.isActive == null ? 1 : (body.isActive ? 1 : 0),String(body.sku ?? '').trim(),String(body.barcode ?? '').trim(),String(body.brand ?? '').trim(),String(body.unit ?? 'قطعة').trim(),new Date().toISOString())
+      INSERT INTO products (id,category_id,name,description,price,price_on_request,old_price,stock,image_url,is_featured,is_active,sku,barcode,brand,unit,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(id,body.categoryId,body.name.trim(),String(body.description ?? '').trim(),priceOnRequest ? 0 : price,priceOnRequest,body.oldPrice ? Number(body.oldPrice) : null,Number(body.stock ?? 0),String(body.imageUrl ?? ''),body.featured ? 1 : 0,body.isActive == null ? 1 : (body.isActive ? 1 : 0),String(body.sku ?? '').trim(),String(body.barcode ?? '').trim(),String(body.brand ?? '').trim(),String(body.unit ?? 'قطعة').trim(),new Date().toISOString())
     return this.database.db.prepare('SELECT * FROM products WHERE id=?').get(id)
   }
 
   @Patch('admin/products/:id')
   async updateProduct(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
     if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
+    if (body.priceOnRequest != null && typeof body.priceOnRequest !== 'boolean') throw new BadRequestException('حالة السعر غير صحيحة')
+    const price = body.price == null ? null : Number(body.price)
+    if (price != null && (!Number.isFinite(price) || price < 0)) throw new BadRequestException('السعر يجب أن يكون رقمًا غير سالب')
+    if (body.priceOnRequest === false && price == null) throw new BadRequestException('أدخل السعر أو اختر السعر عند الاستفسار')
+    const priceOnRequest = body.priceOnRequest == null ? null : (body.priceOnRequest ? 1 : 0)
     await this.database.db.prepare(`
       UPDATE products SET name=COALESCE(?,name), description=COALESCE(?,description),
-      price=COALESCE(?,price), old_price=COALESCE(?,old_price), stock=COALESCE(?,stock),
+      price=CASE WHEN ?=1 THEN 0 ELSE COALESCE(?,price) END,
+      price_on_request=COALESCE(?,price_on_request), old_price=COALESCE(?,old_price), stock=COALESCE(?,stock),
       image_url=COALESCE(?,image_url), is_featured=COALESCE(?,is_featured),
       is_active=COALESCE(?,is_active), category_id=COALESCE(?,category_id),
       sku=COALESCE(?,sku), barcode=COALESCE(?,barcode), brand=COALESCE(?,brand), unit=COALESCE(?,unit)
       WHERE id=?
-    `).run(body.name?.trim(),body.description?.trim(),body.price == null ? null : Number(body.price),body.oldPrice == null ? null : Number(body.oldPrice),body.stock == null ? null : Number(body.stock),body.imageUrl,body.featured == null ? null : (body.featured ? 1 : 0),body.isActive == null ? null : (body.isActive ? 1 : 0),body.categoryId ?? null,body.sku?.trim(),body.barcode?.trim(),body.brand?.trim(),body.unit?.trim(),id)
+    `).run(body.name?.trim(),body.description?.trim(),priceOnRequest,price,priceOnRequest,body.oldPrice == null ? null : Number(body.oldPrice),body.stock == null ? null : Number(body.stock),body.imageUrl,body.featured == null ? null : (body.featured ? 1 : 0),body.isActive == null ? null : (body.isActive ? 1 : 0),body.categoryId ?? null,body.sku?.trim(),body.barcode?.trim(),body.brand?.trim(),body.unit?.trim(),id)
     return this.database.db.prepare('SELECT * FROM products WHERE id=?').get(id)
   }
 

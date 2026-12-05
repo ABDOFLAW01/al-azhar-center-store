@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 type FontScale = 'small'|'normal'|'large'|'xlarge'
 type User = { id: string; name: string; email: string; phone: string; role: 'CUSTOMER'|'ADMIN'; avatar_url: string; accent_color: string; font_scale: FontScale }
@@ -6,10 +6,17 @@ type AdminAccount = {
   id: string; name: string; email: string; phone: string; role: User['role']
   account_status: 'ACTIVE'|'DISABLED'; is_online: number; last_seen_at: string
 }
+type TouchAnalytics = {
+  since: string
+  total: number
+  byPage: Array<{ page: string; count: number }>
+  byTarget: Array<{ page: string; target: string; count: number }>
+}
+type ChatbotAuditItem = { id: string; question: string; reply: string; model: string; created_at: string }
 type Category = { id: string; name: string; slug: string }
 type Product = {
   id: string; category_id: string; category_name: string; name: string; description: string
-  price: number; old_price: number|null; stock: number; image_url: string; is_featured: number
+  price: number; price_on_request?: number; old_price: number|null; stock: number; image_url: string; is_featured: number
   is_active: number; sku?: string; barcode?: string; brand?: string; unit?: string
 }
 type CartItem = { product: Product; quantity: number }
@@ -105,6 +112,10 @@ const englishTranslations: Record<string, string> = {
   'هذه المنتجات المنشورة هي مرجع المساعد الذكي للأسعار والتوافر. أي منتج مخفي أو غير موجود هنا لن يستخدمه المساعد.': 'These published products are the AI assistant’s source for prices and availability. Hidden products and products not listed here are not used by the assistant.',
   'صفحة الكتالوج': 'Catalog page',
   'المنتجات التي يراها المساعد': 'Products the assistant can see',
+  'السعر (اختياري)': 'Price (optional)',
+  'اتركه فارغًا لعرض السعر عند الاستفسار': 'Leave blank to show “Ask for price”',
+  'السعر عند الاستفسار': 'Ask for price',
+  'استعلم عن السعر': 'Ask for price',
   'مظهر الأزرار': 'Button appearance',
   'شكل الزر': 'Button shape',
   'محاذاة الأزرار الرئيسية': 'Main button alignment',
@@ -123,6 +134,18 @@ const englishTranslations: Record<string, string> = {
   'إضافة منتج': 'Add product',
   'إدارة التصنيفات': 'Manage categories',
   'تعديل الموقع': 'Edit website',
+  'لمسات آخر 30 يوم': 'Touches in the last 30 days',
+  'الإحصاءات': 'Analytics',
+  'مراجعة المساعد': 'Assistant review',
+  'عدد اللمسات': 'Total touches',
+  'حسب الصفحة': 'By page',
+  'أكثر العناصر تفاعلاً': 'Most interacted controls',
+  'تُحتسب لمسات الزوار المسجلين وغير المسجلين بشكل مجهول، دون حفظ الاسم أو بيانات الحساب.': 'Touches from signed-in and anonymous visitors are counted without saving names or account details.',
+  'لا توجد تفاعلات مسجلة بعد': 'No interactions recorded yet',
+  'أسئلة وإجابات المساعد': 'Assistant questions and replies',
+  'قد يراجع فريق المتجر الأسئلة والإجابات لتحسين الخدمة. لا ترسل معلومات حساسة.': 'Store staff may review questions and replies to improve the service. Do not send sensitive information.',
+  'حذف سجل المساعد': 'Clear assistant log',
+  'لا توجد محادثات مسجلة بعد': 'No assistant conversations recorded yet',
   'أضف أي عدد تحتاجه من الصور أو الأقسام؛ ستظهر العناصر المنشورة في صفحة «عن المركز».': 'Add as many photos or sections as you need. Published items appear on the About page.',
   'إدارة معرض الصور والأقسام': 'Manage the photo gallery and sections',
   'إضافة أو تعديل منتج': 'Add or edit a product',
@@ -591,6 +614,8 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem('al-azhar-cart') || '[]') } catch { return [] }
   })
   const [view, setView] = useState<'home'|'shop'|'cart'|'checkout'|'account'|'admin'|'product'|'about'|'contact'|'payment-result'>('home')
+  const viewRef = useRef(view)
+  viewRef.current = view
   const [authMode, setAuthMode] = useState<'login'|'register'|null>(null)
   const [toast, setToast] = useState('')
   const [orderId, setOrderId] = useState('')
@@ -600,8 +625,10 @@ export default function App() {
   const [paymentResult, setPaymentResult] = useState<PaymentResult|null>(null)
   const [adminOrders, setAdminOrders] = useState<any[]>([])
   const [adminProducts, setAdminProducts] = useState<Product[]>([])
+  const [touchAnalytics, setTouchAnalytics] = useState<TouchAnalytics>({ since: '', total: 0, byPage: [], byTarget: [] })
+  const [chatbotAudit, setChatbotAudit] = useState<ChatbotAuditItem[]>([])
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({})
-  const [adminTab, setAdminTab] = useState<'overview'|'orders'|'products'|'categories'|'settings'|'content'|'users'|'catalog'>('overview')
+  const [adminTab, setAdminTab] = useState<'overview'|'orders'|'products'|'categories'|'settings'|'content'|'users'|'catalog'|'analytics'|'chat-audit'>('overview')
   const [editingCategoryId, setEditingCategoryId] = useState('')
   const [adminUsers, setAdminUsers] = useState<AdminAccount[]>([])
   const [siteContent, setSiteContent] = useState<SiteContentItem[]>([])
@@ -642,6 +669,12 @@ export default function App() {
     : 'Hello, I would like to ask about available products and prices.')
   const whatsappNumber = (storeSettings.store_whatsapp || '+20 1067920688').replace(/\D/g, '') || '201067920688'
   const whatsappUrl = `https://wa.me/${whatsappNumber}`
+  const productInquiryUrl = (product: Product) => {
+    const message = language === 'ar'
+      ? `السلام عليكم، ما سعر وتوافر المنتج: ${product.name}؟`
+      : `Hello, what is the price and availability of: ${product.name}?`
+    return `${whatsappUrl}?text=${encodeURIComponent(message)}`
+  }
   const storeEmail = storeSettings.store_email || 'abdoflaw01@gmail.com'
   const storeFacebook = storeSettings.store_facebook || 'https://www.facebook.com/alazhar.center.eg/'
   const storeInstagram = storeSettings.store_instagram || 'https://www.instagram.com/alazhar.center.eg/'
@@ -665,6 +698,41 @@ export default function App() {
         const detail = error instanceof Error ? error.message : 'Unknown error'
         notify(`${localizedText(language, 'تعذر الاتصال بالخادم')}: ${detail}`)
       })
+  }, [])
+
+  useEffect(() => {
+    const recordInteraction = (event: MouseEvent) => {
+      if (!(event.target instanceof Element)) return
+      const control = event.target.closest('button,a,[role="button"]')
+      if (!control) return
+      const classes = (control.getAttribute('class') || '')
+        .split(/\s+/)
+        .filter((name) => /^[a-zA-Z0-9_-]+$/.test(name))
+        .slice(0, 3)
+      const currentPath = window.location.pathname
+      const pageByView = {
+        home: '/',
+        shop: '/catalog',
+        cart: '/cart',
+        checkout: '/checkout',
+        account: '/account',
+        admin: '/admin',
+        product: '/product/:id',
+        about: '/about',
+        contact: '/contact',
+        'payment-result': '/payment-result',
+      } as const
+      const page = viewRef.current === 'shop' && currentPath === '/shop'
+        ? '/shop'
+        : pageByView[viewRef.current]
+      const target = classes.join(' ') || control.tagName.toLowerCase()
+      void api('/api/analytics/touch', {
+        method: 'POST',
+        body: JSON.stringify({ page, target }),
+      }).catch((error: unknown) => console.error('Unable to record anonymous site interaction', error))
+    }
+    document.addEventListener('click', recordInteraction, true)
+    return () => document.removeEventListener('click', recordInteraction, true)
   }, [])
 
   useEffect(() => {
@@ -809,7 +877,7 @@ export default function App() {
     return categoryMatch && searchMatch
   }), [products, activeCategory, search])
 
-  const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0)
+  const subtotal = cart.reduce((sum, item) => sum + (item.product.price_on_request === 1 ? 0 : item.product.price) * item.quantity, 0)
   const freeShippingThreshold = Number(storeSettings.free_shipping_threshold || 500)
   const shippingFee = Number(storeSettings.shipping_fee || 35)
   const shipping = subtotal === 0 || subtotal >= freeShippingThreshold ? 0 : shippingFee
@@ -863,6 +931,7 @@ export default function App() {
   }
 
   function addToCart(product: Product) {
+    if (product.price_on_request === 1) return notify(language === 'ar' ? 'يرجى الاستفسار عن سعر المنتج قبل الطلب' : 'Please ask us for this product’s price before ordering')
     if (product.stock < 1) return notify(tx('هذا المنتج نفد من المخزون'))
     setCart((current) => {
       const existing = current.find((item) => item.product.id === product.id)
@@ -1091,10 +1160,21 @@ export default function App() {
     setView('admin')
     setMobileMenuOpen(false)
     try {
-      const [orders, products, users, mediaFiles, siteItems] = await Promise.all([
+      const [orders, products, users, mediaFiles, siteItems, touches, chatLogs] = await Promise.all([
         api('/api/admin/orders'), api('/api/admin/products'), api('/api/admin/users'), api('/api/admin/media'), api('/api/admin/site-sections'),
+        api('/api/admin/analytics/touches'), api('/api/admin/chatbot/logs'),
       ])
       setAdminOrders(orders); setAdminProducts(products); setAdminUsers(users); setMedia(mediaFiles); setSiteContent(siteItems)
+      setTouchAnalytics(touches); setChatbotAudit(chatLogs)
+    } catch (error) { notify((error as Error).message) }
+  }
+
+  async function clearChatbotAudit() {
+    if (!window.confirm(language === 'ar' ? 'هل تريد حذف سجل أسئلة وإجابات المساعد بالكامل؟' : 'Delete the entire assistant question and answer log?')) return
+    try {
+      await api('/api/admin/chatbot/logs', { method: 'DELETE' })
+      setChatbotAudit([])
+      notify(language === 'ar' ? 'تم حذف سجل المساعد' : 'Assistant log cleared')
     } catch (error) { notify((error as Error).message) }
   }
 
@@ -1103,9 +1183,11 @@ export default function App() {
     const formElement = event.currentTarget
     const form = new FormData(formElement)
     const id = String(form.get('id') || '')
+    const enteredPrice = String(form.get('price') ?? '').trim()
     const body = {
       name: form.get('name'), categoryId: form.get('categoryId'), description: form.get('description'),
-      price: Number(form.get('price')), oldPrice: form.get('oldPrice') ? Number(form.get('oldPrice')) : null,
+      price: enteredPrice ? Number(enteredPrice) : 0, priceOnRequest: !enteredPrice,
+      oldPrice: form.get('oldPrice') ? Number(form.get('oldPrice')) : null,
       stock: Number(form.get('stock')), sku: form.get('sku'), barcode: form.get('barcode'), brand: form.get('brand'),
       unit: form.get('unit'), imageUrl: form.get('imageUrl'), featured: form.get('featured') === 'on',
       isActive: form.get('isActive') === 'on',
@@ -1293,11 +1375,10 @@ export default function App() {
           <button className="icon-button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} title={tx('تغيير المظهر')}>{theme === 'light' ? '☾' : '☀'}</button>
           <button className="icon-button" onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')} title="Language">{language === 'ar' ? 'EN' : 'ع'}</button>
           {user ? (
-            <button className="nav-button account-nav-button" onClick={() => setView('account')}>
+            <button className="nav-button account-nav-button" onClick={() => setView('account')} aria-label={language === 'ar' ? 'حسابي' : 'My account'} title={language === 'ar' ? 'حسابي' : 'My account'}>
               {user.avatar_url
                 ? <img className="account-nav-avatar" src={assetUrl(user.avatar_url)} alt="" />
-                : <span className="account-nav-fallback">{user.name.trim().slice(0, 1)}</span>}
-              <span>{language === 'ar' ? `مرحباً، ${user.name}` : `Hello, ${user.name}`}</span>
+                : <span className="account-nav-fallback" aria-hidden="true">♙</span>}
             </button>
           ) : (
             <button className="nav-button" onClick={() => setAuthMode('login')}>{copy.login}</button>
@@ -1314,7 +1395,7 @@ export default function App() {
               <button onClick={() => navigate('/about', 'about')}>{copy.about}</button>
               <button onClick={() => navigate('/contact', 'contact')}>{copy.contact}</button>
               {user
-                ? <button onClick={() => { setView('account'); setMobileMenuOpen(false) }}>{language === 'ar' ? `حسابي (${user.name})` : `My account (${user.name})`}</button>
+                ? <button onClick={() => { setView('account'); setMobileMenuOpen(false) }}>{language === 'ar' ? 'حسابي' : 'My account'}</button>
                 : <button onClick={() => { setAuthMode('login'); setMobileMenuOpen(false) }}>{copy.login}</button>}
               {user?.role === 'ADMIN' && <button onClick={openAdmin}>{language === 'ar' ? 'لوحة الأدمن' : 'Admin dashboard'}</button>}
               <button onClick={() => { setView('cart'); setMobileMenuOpen(false) }}>{copy.cart} ({cart.reduce((sum, item) => sum + item.quantity, 0)})</button>
@@ -1474,8 +1555,10 @@ export default function App() {
                       <h3><button className="product-title-link" onClick={() => openProduct(product)}>{tx(product.name)}</button></h3>
                       <p>{tx(product.description)}</p>
                       <div className="price-row">
-                        <div><strong>{money(product.price, language)}</strong>{product.old_price && <del>{money(product.old_price, language)}</del>}</div>
-                        <button disabled={product.stock < 1} onClick={() => addToCart(product)}>{product.stock < 1 ? copy.soldOut : `${copy.add} +`}</button>
+                        <div><strong>{product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(product.price, language)}</strong>{product.price_on_request !== 1 && product.old_price ? <del>{money(product.old_price, language)}</del> : null}</div>
+                        {product.price_on_request === 1
+                          ? <a className="price-inquiry-button" href={productInquiryUrl(product)} target="_blank" rel="noopener noreferrer">{tx('استعلم عن السعر')}</a>
+                          : <button disabled={product.stock < 1} onClick={() => addToCart(product)}>{product.stock < 1 ? copy.soldOut : `${copy.add} +`}</button>}
                       </div>
                     </article>
                   ))}
@@ -1497,7 +1580,7 @@ export default function App() {
                 {cart.map((item) => (
                   <article className="cart-item" key={item.product.id}>
                     <ProductArt product={item.product} language={language} />
-                    <div className="cart-info"><small>{tx(item.product.category_name)}</small><h3>{tx(item.product.name)}</h3><strong>{money(item.product.price, language)}</strong></div>
+                    <div className="cart-info"><small>{tx(item.product.category_name)}</small><h3>{tx(item.product.name)}</h3><strong>{item.product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(item.product.price, language)}</strong></div>
                     <div className="quantity"><button onClick={() => changeQuantity(item.product.id,item.quantity-1)}>−</button><span>{item.quantity}</span><button onClick={() => changeQuantity(item.product.id,item.quantity+1)}>+</button></div>
                     <button className="remove" onClick={() => setCart((current) => current.filter((entry) => entry.product.id !== item.product.id))}>{tx("حذف")}</button>
                   </article>
@@ -1529,7 +1612,7 @@ export default function App() {
             </section>
             <aside className="summary">
               <h2>{tx("طلبك")}</h2>
-              {cart.map((item) => <div className="mini-line" key={item.product.id}><span>{tx(item.product.name)} × {item.quantity}</span><b>{money(item.product.price * item.quantity, language)}</b></div>)}
+              {cart.map((item) => <div className="mini-line" key={item.product.id}><span>{tx(item.product.name)} × {item.quantity}</span><b>{item.product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(item.product.price * item.quantity, language)}</b></div>)}
               <dl><div><dt>{tx("التوصيل")}</dt><dd>{shipping ? money(shipping, language) : tx('مجاني')}</dd></div><div className="total"><dt>{tx("الإجمالي")}</dt><dd>{money(subtotal + shipping, language)}</dd></div></dl>
               <fieldset className="payment-method-options">
                 <legend>{tx("طريقة الدفع")}</legend>
@@ -1579,9 +1662,11 @@ export default function App() {
               {selectedProduct.sku && <p><b>SKU:</b> {selectedProduct.sku}</p>}
               {selectedProduct.barcode && <p><b>{language === 'ar' ? 'الباركود:' : 'Barcode:'}</b> {selectedProduct.barcode}</p>}
               <p className="detail-description">{selectedProduct.description ? tx(selectedProduct.description) : (language === 'ar' ? 'لا يوجد وصف إضافي.' : 'No additional description.')}</p>
-              <div className="detail-price"><strong>{money(selectedProduct.price, language)}</strong>{selectedProduct.old_price && <del>{money(selectedProduct.old_price, language)}</del>}</div>
+              <div className="detail-price"><strong>{selectedProduct.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(selectedProduct.price, language)}</strong>{selectedProduct.price_on_request !== 1 && selectedProduct.old_price ? <del>{money(selectedProduct.old_price, language)}</del> : null}</div>
               <p className="stock-state">{selectedProduct.stock > 0 ? `${language === 'ar' ? 'متوفر' : 'In stock'} — ${selectedProduct.stock} ${tx(selectedProduct.unit || (language === 'ar' ? 'قطعة' : 'item'))}` : (language === 'ar' ? 'نفد المخزون' : 'Out of stock')}</p>
-              <button className="detail-cart" disabled={selectedProduct.stock < 1} onClick={() => addToCart(selectedProduct)}>{language === 'ar' ? 'أضف للسلة' : 'Add to cart'}</button>
+              {selectedProduct.price_on_request === 1
+                ? <a className="detail-cart detail-price-inquiry" href={productInquiryUrl(selectedProduct)} target="_blank" rel="noopener noreferrer">{tx('استعلم عن السعر')}</a>
+                : <button className="detail-cart" disabled={selectedProduct.stock < 1} onClick={() => addToCart(selectedProduct)}>{language === 'ar' ? 'أضف للسلة' : 'Add to cart'}</button>}
             </div>
           </div>
         </main>
@@ -1737,6 +1822,8 @@ export default function App() {
             <button className={adminTab === 'orders' ? 'active' : ''} onClick={() => setAdminTab('orders')}>{language === 'ar' ? 'الطلبات' : 'Orders'}</button>
             <button className={adminTab === 'products' ? 'active' : ''} onClick={() => setAdminTab('products')}>{language === 'ar' ? 'المنتجات' : 'Products'}</button>
             <button className={adminTab === 'catalog' ? 'active' : ''} onClick={() => setAdminTab('catalog')}>{tx('الكتالوج')}</button>
+            <button className={adminTab === 'analytics' ? 'active' : ''} onClick={() => setAdminTab('analytics')}>{tx('الإحصاءات')}</button>
+            <button className={adminTab === 'chat-audit' ? 'active' : ''} onClick={() => setAdminTab('chat-audit')}>{tx('مراجعة المساعد')}</button>
             <button className={adminTab === 'categories' ? 'active' : ''} onClick={() => setAdminTab('categories')}>{language === 'ar' ? 'التصنيفات' : 'Categories'}</button>
             <button className={adminTab === 'settings' ? 'active' : ''} onClick={() => setAdminTab('settings')}>{language === 'ar' ? 'إعدادات الموقع' : 'Store settings'}</button>
             <button className={adminTab === 'content' ? 'active' : ''} onClick={() => setAdminTab('content')}>{language === 'ar' ? 'محتوى الصفحات' : 'Page content'}</button>
@@ -1751,6 +1838,7 @@ export default function App() {
                   [tx('منتجات منشورة'), adminProducts.filter((product) => product.is_active === 1).length, '▣'],
                   [tx('تحتاج إعادة طلب'), adminProducts.filter((product) => product.is_active === 1 && product.stock <= 5).length, '⚑'],
                   [tx('تصنيفات'), categories.length, '▤'],
+                  [tx('لمسات آخر 30 يوم'), touchAnalytics.total, '⌁'],
                 ].map(([label, value, icon]) => (
                   <article className="admin-metric-card" key={String(label)}>
                     <span aria-hidden="true">{icon}</span><small>{label}</small><strong>{value}</strong>
@@ -1763,6 +1851,8 @@ export default function App() {
                 <button onClick={() => setAdminTab('orders')}>{language === 'ar' ? 'مراجعة الطلبات' : 'Review orders'}<span aria-hidden="true">→</span></button>
                 <button onClick={() => setAdminTab('categories')}>{tx('إدارة التصنيفات')}<span aria-hidden="true">→</span></button>
                 <button onClick={() => setAdminTab('settings')}>{tx('تعديل الموقع')}<span aria-hidden="true">→</span></button>
+                <button onClick={() => setAdminTab('analytics')}>{tx('الإحصاءات')}<span aria-hidden="true">→</span></button>
+                <button onClick={() => setAdminTab('chat-audit')}>{tx('مراجعة المساعد')}<span aria-hidden="true">→</span></button>
               </section>
             </section>
           )}
@@ -1781,9 +1871,51 @@ export default function App() {
                     {adminProducts.filter((product) => product.is_active === 1).map((product) => (
                       <article key={product.id}>
                         <div><b>{tx(product.name)}</b><small>{tx(product.category_name || 'بدون تصنيف')} · {tx('المخزون')}: {product.stock}</small></div>
-                        <strong>{money(product.price, language)}</strong>
+                        <strong>{product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(product.price, language)}</strong>
                         <span className={product.stock > 0 ? 'status live' : 'status'}>{product.stock > 0 ? (language === 'ar' ? 'متاح' : 'In stock') : tx('نفد المخزون')}</span>
                         <button onClick={() => setAdminTab('products')}>{tx('تعديل')}</button>
+                      </article>
+                    ))}
+                  </div>}
+            </section>
+          )}
+
+          {adminTab === 'analytics' && (
+            <section className="admin-analytics">
+              <div className="admin-analytics-summary">
+                <span aria-hidden="true">⌁</span>
+                <div><small>{tx('عدد اللمسات')} · {language === 'ar' ? 'آخر 30 يومًا' : 'Last 30 days'}</small><strong>{touchAnalytics.total.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-EG')}</strong></div>
+              </div>
+              <p>{tx('تُحتسب لمسات الزوار المسجلين وغير المسجلين بشكل مجهول، دون حفظ الاسم أو بيانات الحساب.')}</p>
+              {touchAnalytics.total === 0
+                ? <div className="empty"><b>{tx('لا توجد تفاعلات مسجلة بعد')}</b></div>
+                : <div className="admin-analytics-columns">
+                    <section>
+                      <h2>{tx('حسب الصفحة')}</h2>
+                      {touchAnalytics.byPage.map((item) => <article key={item.page}><code>{item.page}</code><b>{item.count.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-EG')}</b></article>)}
+                    </section>
+                    <section>
+                      <h2>{tx('أكثر العناصر تفاعلاً')}</h2>
+                      {touchAnalytics.byTarget.map((item) => <article key={`${item.page}-${item.target}`}><div><code>{item.target}</code><small>{item.page}</small></div><b>{item.count.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-EG')}</b></article>)}
+                    </section>
+                  </div>}
+            </section>
+          )}
+
+          {adminTab === 'chat-audit' && (
+            <section className="admin-chatbot-audit">
+              <div className="admin-chatbot-audit-heading">
+                <div><h2>{tx('أسئلة وإجابات المساعد')}</h2><p>{language === 'ar' ? 'آخر 200 رد ناجح، دون ربطها بحساب أو هوية الزائر.' : 'The latest 200 successful replies, not linked to an account or visitor identity.'}</p></div>
+                {chatbotAudit.length > 0 && <button className="danger" onClick={clearChatbotAudit}>{tx('حذف سجل المساعد')}</button>}
+              </div>
+              {chatbotAudit.length === 0
+                ? <div className="empty"><b>{tx('لا توجد محادثات مسجلة بعد')}</b></div>
+                : <div className="admin-chatbot-audit-list">
+                    {chatbotAudit.map((item) => (
+                      <article key={item.id}>
+                        <small>{new Date(item.created_at).toLocaleString(language === 'ar' ? 'ar-EG' : 'en-EG')} · {item.model}</small>
+                        <div><b>{language === 'ar' ? 'سؤال الزائر' : 'Visitor question'}</b><p>{item.question}</p></div>
+                        <div><b>{language === 'ar' ? 'رد المساعد' : 'Assistant reply'}</b><p>{item.reply}</p></div>
                       </article>
                     ))}
                   </div>}
@@ -1822,7 +1954,7 @@ export default function App() {
                 <div className="form-grid">
                   <label>{tx("اسم المنتج")}<input name="name" required /></label>
                   <label>{tx("التصنيف")}<select name="categoryId" required><option value="">{tx("اختر التصنيف")}</option>{categories.map((category) => <option value={category.id} key={category.id}>{tx(category.name)}</option>)}</select></label>
-                  <label>{tx("السعر")}<input name="price" type="number" min="0" required /></label>
+                  <label>{tx('السعر (اختياري)')}<input name="price" type="number" min="0" /><small>{tx('اتركه فارغًا لعرض السعر عند الاستفسار')}</small></label>
                   <label>{tx("السعر القديم")}<input name="oldPrice" type="number" min="0" /></label>
                   <label>{tx("المخزون")}<input name="stock" type="number" min="0" required /></label>
                   <label>{tx("الوحدة")}<input name="unit" defaultValue="قطعة" /></label>
@@ -1856,13 +1988,13 @@ export default function App() {
                 {adminProducts.length === 0 ? <div className="empty"><b>{tx("لا توجد منتجات")}</b></div> : adminProducts.map((product) => (
                   <article key={product.id}>
                     <div><b>{tx(product.name)}</b><small>{tx(product.category_name || 'بدون تصنيف')} • {tx('مخزون')} {product.stock}</small></div>
-                    <strong>{money(product.price, language)}</strong>
+                    <strong>{product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(product.price, language)}</strong>
                     <span className={product.is_active ? 'status live' : 'status'}>{product.is_active ? tx('ظاهر') : tx('مخفي')}</span>
                     <button onClick={() => {
                       const form = document.querySelector<HTMLFormElement>('.admin-editor')
                       if (!form) return
                       const set = (name: string, value: any) => { const input = form.elements.namedItem(name) as HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement|null; if (input) input.value = value == null ? '' : String(value) }
-                      set('id',product.id); set('name',product.name); set('categoryId',product.category_id); set('description',product.description); set('price',product.price); set('oldPrice',product.old_price); set('stock',product.stock); set('unit',product.unit); set('brand',product.brand); set('sku',product.sku); set('barcode',product.barcode); set('imageUrl',product.image_url)
+                      set('id',product.id); set('name',product.name); set('categoryId',product.category_id); set('description',product.description); set('price',product.price_on_request === 1 ? '' : product.price); set('oldPrice',product.old_price); set('stock',product.stock); set('unit',product.unit); set('brand',product.brand); set('sku',product.sku); set('barcode',product.barcode); set('imageUrl',product.image_url)
                       const featured = form.elements.namedItem('featured') as HTMLInputElement|null
                       const active = form.elements.namedItem('isActive') as HTMLInputElement|null
                       if (featured) featured.checked = product.is_featured === 1
@@ -2180,6 +2312,7 @@ export default function App() {
             <button type="button" className="chat-catalog-link" onClick={() => { setChatOpen(false); openShop() }}>
               {language === 'ar' ? 'تصفح الكتالوج الذي يعتمد عليه المساعد' : 'Browse the catalog used by the assistant'} <span aria-hidden="true">↗</span>
             </button>
+            <p className="chat-privacy-note">{tx('قد يراجع فريق المتجر الأسئلة والإجابات لتحسين الخدمة. لا ترسل معلومات حساسة.')}</p>
             <div className="chat-messages" aria-live="polite">
               {chatMessages.map((message,index) => (
                 <div className={`chat-message ${message.from}`} key={index}>

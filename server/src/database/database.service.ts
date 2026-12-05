@@ -78,6 +78,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         name TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
         price INTEGER NOT NULL CHECK (price >= 0),
+        price_on_request INTEGER NOT NULL DEFAULT 0 CHECK (price_on_request IN (0,1)),
         old_price INTEGER,
         stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
         image_url TEXT NOT NULL DEFAULT '',
@@ -139,6 +140,23 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         is_visible INTEGER NOT NULL DEFAULT 1 CHECK (is_visible IN (0,1)),
         created_at TEXT NOT NULL
       ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS site_touch_counts (
+        day TEXT NOT NULL,
+        page TEXT NOT NULL,
+        target TEXT NOT NULL,
+        touch_count INTEGER NOT NULL DEFAULT 0 CHECK (touch_count >= 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (day,page,target)
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS chatbot_audit (
+        id TEXT PRIMARY KEY,
+        question TEXT NOT NULL,
+        reply TEXT NOT NULL,
+        model TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
     `)
     const userColumns = await db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
     if (!userColumns.some((column) => column.name === 'account_status')) {
@@ -166,6 +184,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (!existingColumns.has('barcode')) await db.exec("ALTER TABLE products ADD COLUMN barcode TEXT NOT NULL DEFAULT ''")
     if (!existingColumns.has('brand')) await db.exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''")
     if (!existingColumns.has('unit')) await db.exec("ALTER TABLE products ADD COLUMN unit TEXT NOT NULL DEFAULT 'قطعة'")
+    if (!existingColumns.has('price_on_request')) await db.exec('ALTER TABLE products ADD COLUMN price_on_request INTEGER NOT NULL DEFAULT 0 CHECK (price_on_request IN (0,1))')
     const orderColumns = new Set((await db.prepare('PRAGMA table_info(orders)').all() as Array<{ name: string }>).map((column) => column.name))
     if (!orderColumns.has('customer_email')) await db.exec("ALTER TABLE orders ADD COLUMN customer_email TEXT NOT NULL DEFAULT ''")
     if (!orderColumns.has('payment_status')) await db.exec("ALTER TABLE orders ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED'")

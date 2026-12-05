@@ -59,6 +59,10 @@ test('chatbot retries transient provider outages and connection failures', async
       INSERT INTO products (id,category_id,name,description,price,stock,is_active,created_at)
       VALUES (?,?,?,?,?,?,?,?)
     `).run('hidden-catalog-item', category.id, 'Hidden product', '', 1, 1, 0, new Date().toISOString())
+    database.db.prepare(`
+      INSERT INTO products (id,category_id,name,description,price,price_on_request,stock,created_at)
+      VALUES (?,?,?,?,?,?,?,?)
+    `).run('price-on-request-item', category.id, 'Price on request item', '', 0, 1, 3, new Date().toISOString())
 
     async function sendMessage() {
       const response = await originalFetch(`http://127.0.0.1:${address.port}/api/chatbot/message`, {
@@ -72,8 +76,17 @@ test('chatbot retries transient provider outages and connection failures', async
     const afterProvider503 = await sendMessage()
     assert.equal(afterProvider503.response.status, 201)
     assert.equal(afterProvider503.data.reply, 'أهلاً بك')
-    assert.match(providerCatalogPrompt, /"name":"Catalog item 101"/)
-    assert.doesNotMatch(providerCatalogPrompt, /"name":"Hidden product"/)
+    const catalogJson = providerCatalogPrompt.split('Current live product catalog (JSON): ')[1]
+    assert.ok(catalogJson)
+    const sentCatalog = JSON.parse(catalogJson) as Array<{ name: string; price_on_request: number }>
+    assert.equal(sentCatalog.length, 102)
+    assert.ok(sentCatalog.some((product) => product.name === 'Catalog item 101'))
+    assert.ok(!sentCatalog.some((product) => product.name === 'Hidden product'))
+    assert.ok(sentCatalog.some((product) => product.name === 'Price on request item' && product.price_on_request === 1))
+    const savedAudit = database.db.prepare('SELECT question,reply,model FROM chatbot_audit').get() as {
+      question: string; reply: string; model: string
+    }
+    assert.deepEqual({ ...savedAudit }, { question: 'Hello', reply: 'أهلاً بك', model: 'gemini-3.8-flash' })
 
     const afterConnectionReset = await sendMessage()
     assert.equal(afterConnectionReset.response.status, 201)

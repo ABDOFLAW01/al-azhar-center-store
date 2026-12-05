@@ -1,4 +1,5 @@
 import { BadGatewayException, BadRequestException, Body, Controller, Inject, Post, ServiceUnavailableException } from '@nestjs/common'
+import { randomUUID } from 'node:crypto'
 import { DatabaseService } from './database/database.service.js'
 
 type ChatCompletionResponse = {
@@ -54,7 +55,7 @@ export class ChatbotController {
       ?? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
     const model = process.env.CHATBOT_MODEL ?? 'gemini-3.8-flash'
     const products = await this.database.db.prepare(`
-      SELECT p.name,p.description,p.price,p.stock,p.unit,c.name AS category
+      SELECT p.name,p.description,p.price,p.price_on_request,p.stock,p.unit,c.name AS category
       FROM products p JOIN categories c ON c.id=p.category_id
       WHERE p.is_active=1
       ORDER BY p.is_featured DESC,p.name
@@ -77,6 +78,7 @@ export class ChatbotController {
               'You are the customer support assistant for Al Azhar Center store in Shibin El Qanater, Egypt.',
               'Reply in the same language as the customer (Arabic or English), clearly and briefly.',
               'Use the provided current catalog as the only source for product names, prices, and stock. Never invent or guess product details, prices, delivery promises, or policies.',
+              'When price_on_request is 1, do not state a numeric price; tell the customer to contact the store to ask for the price.',
               'If requested information is not present, say it is not currently available and suggest contacting the store.',
               'The store currently accepts cash on delivery. Do not claim that you can look up an order unless its details are included in this conversation.',
               `Current live product catalog (JSON): ${JSON.stringify(products)}`,
@@ -157,6 +159,10 @@ export class ChatbotController {
     const result = await response.json() as ChatCompletionResponse
     const reply = result.choices?.[0]?.message?.content?.trim()
     if (!reply) throw new BadGatewayException('لم يُرجع المزوّد إجابة صالحة')
+    await this.database.db.prepare(`
+      INSERT INTO chatbot_audit (id,question,reply,model,created_at)
+      VALUES (?,?,?,?,?)
+    `).run(randomUUID(), message, reply, model, new Date().toISOString())
     return { reply }
   }
 }
