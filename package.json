@@ -1,7 +1,7 @@
 {
   "name": "al-azhar-center-store",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.8",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n WEB,API -c cyan,magenta \"vite\" \"tsx watch --tsconfig tsconfig.server.json server/src/main.ts\"",

@@ -1,6 +1,6 @@
 [package]
 name = "al-azhar-center"
-version = "1.0.0"
+version = "1.0.8"
 description = "Al Azhar Center store"
 authors = ["Al Azhar Center"]
 edition = "2021"
