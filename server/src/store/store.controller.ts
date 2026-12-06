@@ -666,6 +666,13 @@ export class StoreController {
     }
   }
 
+  @Delete('admin/analytics/touches')
+  async deleteAdminTouchAnalytics(@Req() req: Request) {
+    if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
+    await this.database.db.prepare('DELETE FROM site_touch_counts').run()
+    return { ok: true }
+  }
+
   @Get('admin/chatbot/logs')
   async adminChatbotLogs(@Req() req: Request) {
     if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')

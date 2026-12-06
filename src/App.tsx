@@ -1178,6 +1178,18 @@ export default function App() {
     } catch (error) { notify((error as Error).message) }
   }
 
+  async function resetTouchAnalytics() {
+    const confirmation = language === 'ar'
+      ? 'سيتم حذف جميع سجلات اللمسات نهائيًا. هل تريد المتابعة؟'
+      : 'All recorded touch analytics will be deleted permanently. Continue?'
+    if (!window.confirm(confirmation)) return
+    try {
+      await api('/api/admin/analytics/touches', { method: 'DELETE' })
+      setTouchAnalytics((current) => ({ ...current, total: 0, byPage: [], byTarget: [] }))
+      notify(language === 'ar' ? 'تمت إعادة تعيين عدد اللمسات' : 'Touch count reset')
+    } catch (error) { notify((error as Error).message) }
+  }
+
   async function saveProduct(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const formElement = event.currentTarget
@@ -1885,6 +1897,9 @@ export default function App() {
               <div className="admin-analytics-summary">
                 <span aria-hidden="true">⌁</span>
                 <div><small>{tx('عدد اللمسات')} · {language === 'ar' ? 'آخر 30 يومًا' : 'Last 30 days'}</small><strong>{touchAnalytics.total.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-EG')}</strong></div>
+                <button className="admin-reset-touches" onClick={resetTouchAnalytics}>
+                  {language === 'ar' ? 'إعادة تعيين عدد اللمسات' : 'Reset touch count'}
+                </button>
               </div>
               <p>{tx('تُحتسب لمسات الزوار المسجلين وغير المسجلين بشكل مجهول، دون حفظ الاسم أو بيانات الحساب.')}</p>
               {touchAnalytics.total === 0

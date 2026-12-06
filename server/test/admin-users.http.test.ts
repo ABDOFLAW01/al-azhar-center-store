@@ -67,6 +67,13 @@ test('admin can disable and permanently delete customer accounts safely', async 
     const touchAnalytics = await request('/api/admin/analytics/touches', 'GET', undefined, adminCookie)
     assert.equal(touchAnalytics.data.total, 3)
     assert.deepEqual(touchAnalytics.data.byPage.map((item: any) => [item.page, item.count]), [['/catalog', 2], ['/about', 1]])
+    const unauthorizedTouchReset = await request('/api/admin/analytics/touches', 'DELETE')
+    assert.equal(unauthorizedTouchReset.response.status, 403)
+    const clearedTouches = await request('/api/admin/analytics/touches', 'DELETE', undefined, adminCookie)
+    assert.equal(clearedTouches.response.status, 200)
+    const touchesAfterReset = await request('/api/admin/analytics/touches', 'GET', undefined, adminCookie)
+    assert.equal(touchesAfterReset.data.total, 0)
+    assert.deepEqual(touchesAfterReset.data.byPage, [])
 
     database.db.prepare('INSERT INTO chatbot_audit (id,question,reply,model,created_at) VALUES (?,?,?,?,?)')
       .run('audit-1', 'Question', 'Reply', 'test-model', new Date().toISOString())
