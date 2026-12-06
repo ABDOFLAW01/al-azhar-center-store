@@ -818,7 +818,7 @@ img { display: block; }
   .footer-brand-block { grid-column:1/-1; }
   .footer-contact { grid-column:auto; }
   .footer-bottom { min-height:74px; align-items:flex-start; flex-direction:column; justify-content:center; gap:6px; padding:12px 0; font-size:0.6875rem; }
-  .page-designer { top:auto; inset-inline:8px; bottom:8px; width:auto; max-height:min(78dvh,720px); padding:14px; gap:12px; }
+  .page-designer { top:auto; inset-inline:8px; bottom:8px; width:auto; max-height:min(56dvh,600px); padding:14px; gap:12px; }
   .page-designer-colors { gap:7px; }
   .page-designer-colors label { min-height:40px; padding:6px 8px; font-size:.75rem; }
 }

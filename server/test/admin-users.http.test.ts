@@ -345,7 +345,7 @@ test('admin can disable and permanently delete customer accounts safely', async 
       site_accent_color: '#245a3d',
       site_button_shape: 'pill',
       site_button_alignment: 'center',
-      page_designs: JSON.stringify({ home: { background: '#f3f5f0', radius: 8, depth: 4, offsets: { 'home-hero': { x: 12, y: -8 } } } }),
+      page_designs: JSON.stringify({ home: { background: '#f3f5f0', radius: 8, depth: 4, offsets: { 'home-hero': { x: 25, y: -15 } } } }),
     }, adminCookie)
     assert.equal(settings.response.status, 200)
     assert.equal(settings.data.home_title, 'سنتر تجريبي')
@@ -360,7 +360,7 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(settings.data.site_button_shape, 'pill')
     assert.equal(settings.data.site_button_alignment, 'center')
     assert.deepEqual(JSON.parse(settings.data.page_designs), {
-      home: { background: '#f3f5f0', radius: 8, depth: 4, offsets: { 'home-hero': { x: 12, y: -8 } } },
+      home: { background: '#f3f5f0', radius: 8, depth: 4, offsets: { 'home-hero': { x: 25, y: -15 } } },
     })
     const unsupportedSetting = await request('/api/admin/settings', 'PATCH', { ignored_setting: 'must not be stored' }, adminCookie)
     assert.equal(unsupportedSetting.response.status, 400)
@@ -374,6 +374,10 @@ test('admin can disable and permanently delete customer accounts safely', async 
       page_designs: JSON.stringify({ home: { background: 'url(javascript:alert(1))' } }),
     }, adminCookie)
     assert.equal(invalidPageDesign.response.status, 400)
+    const invalidPageOffset = await request('/api/admin/settings', 'PATCH', {
+      page_designs: JSON.stringify({ home: { offsets: { 'home-hero': { x: 301, y: 0 } } } }),
+    }, adminCookie)
+    assert.equal(invalidPageOffset.response.status, 400)
     const invalidSocialLink = await request('/api/admin/settings', 'PATCH', { store_instagram: 'https://example.test/profile' }, adminCookie)
     assert.equal(invalidSocialLink.response.status, 400)
 

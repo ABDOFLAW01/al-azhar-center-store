@@ -71,8 +71,8 @@ function validatePageDesigns(serialized: string) {
         }
         const point = value as Record<string, unknown>
         if (Object.keys(point).some((coordinate) => !['x','y'].includes(coordinate))
-          || typeof point.x !== 'number' || !Number.isInteger(point.x) || point.x < -320 || point.x > 320
-          || typeof point.y !== 'number' || !Number.isInteger(point.y) || point.y < -320 || point.y > 320) {
+          || typeof point.x !== 'number' || !Number.isInteger(point.x) || point.x < -300 || point.x > 300
+          || typeof point.y !== 'number' || !Number.isInteger(point.y) || point.y < -300 || point.y > 300) {
           throw new BadRequestException('إزاحة العنصر غير صحيحة')
         }
       }

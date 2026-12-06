@@ -79,8 +79,8 @@ function parsePageDesigns(serialized?: string): Record<PageDesignId, PageDesign>
         const offset = value as Record<string, unknown>
         if (typeof offset.x !== 'number' || typeof offset.y !== 'number' || !Number.isFinite(offset.x) || !Number.isFinite(offset.y)) continue
         design.offsets[key] = {
-          x: Math.max(-320, Math.min(320, Math.round(offset.x))),
-          y: Math.max(-320, Math.min(320, Math.round(offset.y))),
+          x: Math.max(-300, Math.min(300, Math.round(offset.x))),
+          y: Math.max(-300, Math.min(300, Math.round(offset.y))),
         }
       }
     }
@@ -911,7 +911,7 @@ export default function App() {
     document.querySelectorAll<HTMLElement>('[data-design-item]').forEach((element) => {
       const key = element.dataset.designItem || ''
       const offset = activePageDesign.offsets[key]
-      element.style.translate = offset ? `${offset.x}px ${offset.y}px` : ''
+      element.style.translate = offset ? `${offset.x / 10}vw ${offset.y / 10}vh` : ''
       element.toggleAttribute('data-design-selected', designEditorOpen && key === selectedDesignItem)
     })
   }, [activeDesignPage, activePageDesign, appliedAccentColor, designEditorOpen, pageDesignIsCustom, selectedDesignItem, theme, view])
@@ -945,8 +945,9 @@ export default function App() {
     const moveDrag = (event: PointerEvent) => {
       const drag = designDragRef.current
       if (!drag || drag.pointerId !== event.pointerId) return
-      const x = Math.max(-320, Math.min(320, Math.round(drag.originX + event.clientX - drag.startX)))
-      const y = Math.max(-320, Math.min(320, Math.round(drag.originY + event.clientY - drag.startY)))
+      // Store movement as tenths of viewport percent to scale with screen size.
+      const x = Math.max(-300, Math.min(300, Math.round(drag.originX + ((event.clientX - drag.startX) / Math.max(window.innerWidth, 1)) * 1000)))
+      const y = Math.max(-300, Math.min(300, Math.round(drag.originY + ((event.clientY - drag.startY) / Math.max(window.innerHeight, 1)) * 1000)))
       setPageDesignDrafts((current) => ({
         ...current,
         [drag.page]: {
