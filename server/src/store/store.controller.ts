@@ -26,8 +26,59 @@ const editableSettings = new Set([
   'about_gallery_1_caption','about_gallery_2_caption','about_gallery_3_caption','about_gallery_4_caption','about_gallery_5_caption','about_gallery_6_caption',
   'about_gallery_1_image','about_gallery_2_image','about_gallery_3_image','about_gallery_4_image','about_gallery_5_image','about_gallery_6_image',
   'contact_eyebrow','contact_title','contact_assistant_description','contact_orders_description',
-  'shipping_fee','free_shipping_threshold','footer_text','footer_description',
+  'shipping_fee','free_shipping_threshold','footer_text','footer_description','page_designs',
 ])
+const pageDesignPages = new Set(['home','catalog','product','cart','checkout','account','about','contact','payment-result'])
+const pageDesignColorFields = new Set(['background','accent','text','card','buttonBackground','buttonText'])
+const pageDesignFields = new Set([...pageDesignColorFields,'radius','depth','offsets'])
+
+function validatePageDesigns(serialized: string) {
+  let parsed: unknown
+  try { parsed = JSON.parse(serialized) }
+  catch { throw new BadRequestException('إعداد تصميم الصفحات غير صالح') }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new BadRequestException('إعداد تصميم الصفحات غير صالح')
+  }
+  for (const [page, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!pageDesignPages.has(page) || !value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new BadRequestException('صفحة التصميم غير مدعومة')
+    }
+    const design = value as Record<string, unknown>
+    if (Object.keys(design).some((field) => !pageDesignFields.has(field))) {
+      throw new BadRequestException('خاصية تصميم غير مدعومة')
+    }
+    for (const field of pageDesignColorFields) {
+      const color = design[field]
+      if (color !== undefined && color !== '' && (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color))) {
+        throw new BadRequestException('لون التصميم غير صحيح')
+      }
+    }
+    for (const [field, maximum] of [['radius',32],['depth',18]] as const) {
+      const amount = design[field]
+      if (amount !== undefined && (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0 || amount > maximum)) {
+        throw new BadRequestException('قيمة تصميم الأزرار غير صحيحة')
+      }
+    }
+    if (design.offsets !== undefined) {
+      if (!design.offsets || typeof design.offsets !== 'object' || Array.isArray(design.offsets)) {
+        throw new BadRequestException('مواضع العناصر غير صحيحة')
+      }
+      const offsets = design.offsets as Record<string, unknown>
+      if (Object.keys(offsets).length > 40) throw new BadRequestException('عدد العناصر المحركة أكبر من المسموح')
+      for (const [key, value] of Object.entries(offsets)) {
+        if (!/^[a-zA-Z0-9_-]{1,80}$/.test(key) || !value || typeof value !== 'object' || Array.isArray(value)) {
+          throw new BadRequestException('موضع العنصر غير صحيح')
+        }
+        const point = value as Record<string, unknown>
+        if (Object.keys(point).some((coordinate) => !['x','y'].includes(coordinate))
+          || typeof point.x !== 'number' || !Number.isInteger(point.x) || point.x < -320 || point.x > 320
+          || typeof point.y !== 'number' || !Number.isInteger(point.y) || point.y < -320 || point.y > 320) {
+          throw new BadRequestException('إزاحة العنصر غير صحيحة')
+        }
+      }
+    }
+  }
+}
 
 function getToken(request: Request) {
   const cookie = request.headers.cookie ?? ''
@@ -481,6 +532,7 @@ export class StoreController {
       if (!editableSettings.has(key)) throw new BadRequestException(`إعداد غير مدعوم: ${key}`)
       if (typeof value !== 'string' && typeof value !== 'number') throw new BadRequestException(`قيمة الإعداد ${key} غير صحيحة`)
       const cleanValue = String(value).trim()
+      if (cleanValue.length > (key === 'page_designs' ? 60000 : 2000)) throw new BadRequestException('قيمة الإعداد طويلة جدًا')
       if (['shipping_fee','free_shipping_threshold'].includes(key) && (!Number.isFinite(Number(cleanValue)) || Number(cleanValue) < 0)) {
         throw new BadRequestException('قيمة الشحن يجب أن تكون رقمًا غير سالب')
       }
@@ -493,6 +545,7 @@ export class StoreController {
       if (key === 'site_button_alignment' && !['start','center','end'].includes(cleanValue)) {
         throw new BadRequestException('محاذاة الأزرار غير صحيحة')
       }
+      if (key === 'page_designs') validatePageDesigns(cleanValue)
       if (key === 'store_whatsapp' && cleanValue) {
         const digits = cleanValue.replace(/\D/g, '')
         if (digits.length < 8 || digits.length > 15) throw new BadRequestException('رقم واتساب غير صحيح')
@@ -522,7 +575,6 @@ export class StoreController {
         catch { throw new BadRequestException('رابط الصورة غير صحيح') }
         if (url && url.protocol !== 'https:') throw new BadRequestException('رابط الصورة يجب أن يستخدم HTTPS')
       }
-      if (cleanValue.length > 2000) throw new BadRequestException('قيمة الإعداد طويلة جدًا')
       await this.database.db.prepare('INSERT OR REPLACE INTO store_settings (key,value) VALUES (?,?)').run(key,cleanValue)
     }
     return this.settings()

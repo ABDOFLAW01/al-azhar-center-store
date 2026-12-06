@@ -345,6 +345,7 @@ test('admin can disable and permanently delete customer accounts safely', async 
       site_accent_color: '#245a3d',
       site_button_shape: 'pill',
       site_button_alignment: 'center',
+      page_designs: JSON.stringify({ home: { background: '#f3f5f0', radius: 8, depth: 4, offsets: { 'home-hero': { x: 12, y: -8 } } } }),
     }, adminCookie)
     assert.equal(settings.response.status, 200)
     assert.equal(settings.data.home_title, 'سنتر تجريبي')
@@ -358,6 +359,9 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(settings.data.site_accent_color, '#245a3d')
     assert.equal(settings.data.site_button_shape, 'pill')
     assert.equal(settings.data.site_button_alignment, 'center')
+    assert.deepEqual(JSON.parse(settings.data.page_designs), {
+      home: { background: '#f3f5f0', radius: 8, depth: 4, offsets: { 'home-hero': { x: 12, y: -8 } } },
+    })
     const unsupportedSetting = await request('/api/admin/settings', 'PATCH', { ignored_setting: 'must not be stored' }, adminCookie)
     assert.equal(unsupportedSetting.response.status, 400)
     const invalidColor = await request('/api/admin/settings', 'PATCH', { site_accent_color: 'not-a-color' }, adminCookie)
@@ -366,6 +370,10 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(invalidButtonShape.response.status, 400)
     const invalidButtonAlignment = await request('/api/admin/settings', 'PATCH', { site_button_alignment: 'outside' }, adminCookie)
     assert.equal(invalidButtonAlignment.response.status, 400)
+    const invalidPageDesign = await request('/api/admin/settings', 'PATCH', {
+      page_designs: JSON.stringify({ home: { background: 'url(javascript:alert(1))' } }),
+    }, adminCookie)
+    assert.equal(invalidPageDesign.response.status, 400)
     const invalidSocialLink = await request('/api/admin/settings', 'PATCH', { store_instagram: 'https://example.test/profile' }, adminCookie)
     assert.equal(invalidSocialLink.response.status, 400)
 

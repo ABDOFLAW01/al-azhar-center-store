@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 type FontScale = 'small'|'normal'|'large'|'xlarge'
+type AppView = 'home'|'shop'|'cart'|'checkout'|'account'|'admin'|'product'|'about'|'contact'|'payment-result'
+type PageDesignId = 'home'|'catalog'|'product'|'cart'|'checkout'|'account'|'about'|'contact'|'payment-result'
+type PageDesign = {
+  background: string
+  accent: string
+  text: string
+  card: string
+  buttonBackground: string
+  buttonText: string
+  radius: number
+  depth: number
+  offsets: Record<string, { x: number; y: number }>
+}
 type User = { id: string; name: string; email: string; phone: string; role: 'CUSTOMER'|'ADMIN'; avatar_url: string; accent_color: string; font_scale: FontScale }
 type AdminAccount = {
   id: string; name: string; email: string; phone: string; role: User['role']
@@ -33,6 +46,53 @@ type SiteContentItem = {
 }
 type SiteContentDraft = Omit<SiteContentItem, 'sort_order'>
 type PaymentResult = { paymentStatus: 'PENDING'|'PAID'|'FAILED'|'EXPIRED'|'REVIEW'|'UNAVAILABLE'; orderStatus: string }
+
+const pageDesignIds: PageDesignId[] = ['home','catalog','product','cart','checkout','account','about','contact','payment-result']
+const emptyPageDesign = (): PageDesign => ({
+  background: '', accent: '', text: '', card: '', buttonBackground: '', buttonText: '',
+  radius: 12, depth: 0, offsets: {},
+})
+const emptyPageDesigns = (): Record<PageDesignId, PageDesign> =>
+  Object.fromEntries(pageDesignIds.map((id) => [id, emptyPageDesign()])) as Record<PageDesignId, PageDesign>
+const isHexColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+
+function parsePageDesigns(serialized?: string): Record<PageDesignId, PageDesign> {
+  const designs = emptyPageDesigns()
+  if (!serialized) return designs
+  let parsed: unknown
+  try { parsed = JSON.parse(serialized) } catch { return designs }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return designs
+
+  for (const id of pageDesignIds) {
+    const saved = (parsed as Record<string, unknown>)[id]
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) continue
+    const source = saved as Record<string, unknown>
+    const design = designs[id]
+    for (const key of ['background','accent','text','card','buttonBackground','buttonText'] as const) {
+      if (isHexColor(source[key])) design[key] = source[key]
+    }
+    if (typeof source.radius === 'number' && Number.isFinite(source.radius)) design.radius = Math.max(0, Math.min(32, Math.round(source.radius)))
+    if (typeof source.depth === 'number' && Number.isFinite(source.depth)) design.depth = Math.max(0, Math.min(18, Math.round(source.depth)))
+    if (source.offsets && typeof source.offsets === 'object' && !Array.isArray(source.offsets)) {
+      for (const [key, value] of Object.entries(source.offsets as Record<string, unknown>).slice(0, 40)) {
+        if (!/^[a-zA-Z0-9_-]{1,80}$/.test(key) || !value || typeof value !== 'object' || Array.isArray(value)) continue
+        const offset = value as Record<string, unknown>
+        if (typeof offset.x !== 'number' || typeof offset.y !== 'number' || !Number.isFinite(offset.x) || !Number.isFinite(offset.y)) continue
+        design.offsets[key] = {
+          x: Math.max(-320, Math.min(320, Math.round(offset.x))),
+          y: Math.max(-320, Math.min(320, Math.round(offset.y))),
+        }
+      }
+    }
+  }
+  return designs
+}
+
+function designIdForView(view: AppView): PageDesignId|null {
+  if (view === 'admin') return null
+  if (view === 'shop') return 'catalog'
+  return view
+}
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
 
@@ -126,6 +186,7 @@ const englishTranslations: Record<string, string> = {
   'المنتصف': 'Center',
   'نهاية السطر': 'End',
   'نظرة عامة': 'Overview',
+  'مخزون منخفض (٥ قطع أو أقل)': 'Low stock (5 or fewer)',
   'منتجات منشورة': 'Published products',
   'منتج ظاهر': 'published products',
   'تحتاج إعادة طلب': 'Low stock',
@@ -613,7 +674,7 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>(() => {
     try { return JSON.parse(localStorage.getItem('al-azhar-cart') || '[]') } catch { return [] }
   })
-  const [view, setView] = useState<'home'|'shop'|'cart'|'checkout'|'account'|'admin'|'product'|'about'|'contact'|'payment-result'>('home')
+  const [view, setView] = useState<AppView>('home')
   const viewRef = useRef(view)
   viewRef.current = view
   const [authMode, setAuthMode] = useState<'login'|'register'|null>(null)
@@ -629,6 +690,14 @@ export default function App() {
   const [chatbotAudit, setChatbotAudit] = useState<ChatbotAuditItem[]>([])
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({})
   const [adminTab, setAdminTab] = useState<'overview'|'orders'|'products'|'categories'|'settings'|'content'|'users'|'catalog'|'analytics'|'chat-audit'>('overview')
+  const [designEditorOpen, setDesignEditorOpen] = useState(false)
+  const [designPage, setDesignPage] = useState<PageDesignId>('home')
+  const [selectedDesignItem, setSelectedDesignItem] = useState('')
+  const [pageDesignDrafts, setPageDesignDrafts] = useState<Record<PageDesignId, PageDesign>>(emptyPageDesigns)
+  const pageDesignDraftsRef = useRef(pageDesignDrafts)
+  pageDesignDraftsRef.current = pageDesignDrafts
+  const designReturnRef = useRef<{ view: AppView; path: string }|null>(null)
+  const designDragRef = useRef<{ pointerId: number; page: PageDesignId; key: string; startX: number; startY: number; originX: number; originY: number }|null>(null)
   const [editingCategoryId, setEditingCategoryId] = useState('')
   const [adminUsers, setAdminUsers] = useState<AdminAccount[]>([])
   const [siteContent, setSiteContent] = useState<SiteContentItem[]>([])
@@ -690,6 +759,13 @@ export default function App() {
   const buttonAlignment = ['start', 'center', 'end'].includes(storeSettings.site_button_alignment || '')
     ? storeSettings.site_button_alignment
     : 'start'
+  const savedPageDesigns = useMemo(() => parsePageDesigns(storeSettings.page_designs), [storeSettings.page_designs])
+  const noActivePageDesign = useMemo(emptyPageDesign, [])
+  const activeDesignPage = designEditorOpen ? designPage : designIdForView(view)
+  const activePageDesign = designEditorOpen ? pageDesignDrafts[designPage] : activeDesignPage ? savedPageDesigns[activeDesignPage] : noActivePageDesign
+  const pageDesignIsCustom = Boolean(activeDesignPage) && (Object.values(activePageDesign).some((value) => typeof value === 'string' && value !== '')
+    || activePageDesign.radius !== 12 || activePageDesign.depth !== 0 || Object.keys(activePageDesign.offsets).length > 0
+  )
 
   useEffect(() => {
     Promise.all([api('/api/categories'), api('/api/products'), api('/api/auth/me'), api('/api/settings'), api('/api/site-sections'), api('/api/payments/options')])
@@ -702,6 +778,7 @@ export default function App() {
 
   useEffect(() => {
     const recordInteraction = (event: MouseEvent) => {
+      if (document.documentElement.dataset.pageDesignEditor === 'true') return
       if (!(event.target instanceof Element)) return
       const control = event.target.closest('button,a,[role="button"]')
       if (!control) return
@@ -807,6 +884,97 @@ export default function App() {
   }, [theme, language, accentColor, appliedAccentColor, fontScale, buttonShape, buttonAlignment])
 
   useEffect(() => {
+    if (!designEditorOpen) setPageDesignDrafts(savedPageDesigns)
+  }, [designEditorOpen, savedPageDesigns])
+
+  useEffect(() => {
+    const root = document.documentElement
+    const fallbackPage = theme === 'dark' ? '#172019' : '#f3f5f0'
+    const fallbackSurface = theme === 'dark' ? '#202820' : '#fffefa'
+    const fallbackText = theme === 'dark' ? '#edf4ef' : '#26332b'
+    const brand = activePageDesign.accent || appliedAccentColor
+    root.dataset.pageDesignActive = String(pageDesignIsCustom)
+    root.dataset.pageDesignCard = String(Boolean(activePageDesign.card))
+    root.dataset.pageDesignButtons = String(Boolean(activePageDesign.buttonBackground || activePageDesign.buttonText || activePageDesign.radius !== 12 || activePageDesign.depth !== 0))
+    root.dataset.pageDesignEditor = String(designEditorOpen)
+    root.dataset.pageDesignPage = activeDesignPage || 'none'
+    root.style.setProperty('--brand', brand)
+    root.style.setProperty('--brand-foreground', activePageDesign.buttonText || foregroundFor(brand))
+    root.style.setProperty('--ink', activePageDesign.text || fallbackText)
+    root.style.setProperty('--surface', activePageDesign.card || fallbackSurface)
+    root.style.setProperty('--page', activePageDesign.background || fallbackPage)
+    root.style.setProperty('--page-design-button-background', activePageDesign.buttonBackground || brand)
+    root.style.setProperty('--page-design-button-text', activePageDesign.buttonText || foregroundFor(brand))
+    root.style.setProperty('--page-design-radius', `${activePageDesign.radius}px`)
+    root.style.setProperty('--page-design-depth', `${activePageDesign.depth}px`)
+
+    document.querySelectorAll<HTMLElement>('[data-design-item]').forEach((element) => {
+      const key = element.dataset.designItem || ''
+      const offset = activePageDesign.offsets[key]
+      element.style.translate = offset ? `${offset.x}px ${offset.y}px` : ''
+      element.toggleAttribute('data-design-selected', designEditorOpen && key === selectedDesignItem)
+    })
+  }, [activeDesignPage, activePageDesign, appliedAccentColor, designEditorOpen, pageDesignIsCustom, selectedDesignItem, theme, view])
+
+  useEffect(() => {
+    if (!designEditorOpen) return
+    const stopPreviewAction = (event: Event) => {
+      if (!(event.target instanceof Element) || event.target.closest('.page-designer')) return
+      const element = event.target.closest<HTMLElement>('[data-design-item]')
+      if (!element) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      setSelectedDesignItem(element.dataset.designItem || '')
+    }
+    const startDrag = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || event.target.closest('.page-designer')) return
+      const element = event.target.closest<HTMLElement>('[data-design-item]')
+      const key = element?.dataset.designItem
+      if (!element || !key) return
+      const offset = pageDesignDraftsRef.current[designPage].offsets[key] || { x: 0, y: 0 }
+      designDragRef.current = {
+        pointerId: event.pointerId, page: designPage, key,
+        startX: event.clientX, startY: event.clientY, originX: offset.x, originY: offset.y,
+      }
+      setSelectedDesignItem(key)
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+    }
+    const moveDrag = (event: PointerEvent) => {
+      const drag = designDragRef.current
+      if (!drag || drag.pointerId !== event.pointerId) return
+      const x = Math.max(-320, Math.min(320, Math.round(drag.originX + event.clientX - drag.startX)))
+      const y = Math.max(-320, Math.min(320, Math.round(drag.originY + event.clientY - drag.startY)))
+      setPageDesignDrafts((current) => ({
+        ...current,
+        [drag.page]: {
+          ...current[drag.page],
+          offsets: { ...current[drag.page].offsets, [drag.key]: { x, y } },
+        },
+      }))
+      event.preventDefault()
+    }
+    const endDrag = (event: PointerEvent) => {
+      if (designDragRef.current?.pointerId === event.pointerId) designDragRef.current = null
+    }
+    document.addEventListener('pointerdown', startDrag, true)
+    document.addEventListener('pointermove', moveDrag, true)
+    document.addEventListener('pointerup', endDrag, true)
+    document.addEventListener('pointercancel', endDrag, true)
+    document.addEventListener('click', stopPreviewAction, true)
+    return () => {
+      document.removeEventListener('pointerdown', startDrag, true)
+      document.removeEventListener('pointermove', moveDrag, true)
+      document.removeEventListener('pointerup', endDrag, true)
+      document.removeEventListener('pointercancel', endDrag, true)
+      document.removeEventListener('click', stopPreviewAction, true)
+      designDragRef.current = null
+    }
+  }, [designEditorOpen, designPage])
+
+  useEffect(() => {
     if (user) {
       setProfileName(user.name)
       if (/^#[0-9a-f]{6}$/i.test(user.accent_color)) setAccentColor(user.accent_color)
@@ -889,10 +1057,82 @@ export default function App() {
     window.setTimeout(() => setToast(''), 3000)
   }
 
-  function navigate(path: string, nextView: typeof view) {
+  function navigate(path: string, nextView: AppView) {
     window.history.pushState({}, '', path)
     setView(nextView)
     setMobileMenuOpen(false)
+  }
+
+  function previewDesignPage(page: PageDesignId) {
+    setDesignPage(page)
+    setSelectedDesignItem('')
+    if (page === 'home') navigate('/', 'home')
+    else if (page === 'catalog') {
+      setActiveCategory('all')
+      setSearch('')
+      navigate('/catalog', 'shop')
+    } else if (page === 'about') navigate('/about', 'about')
+    else if (page === 'contact') navigate('/contact', 'contact')
+    else if (page === 'product') {
+      const product = adminProducts.find((item) => item.is_active === 1) || products[0]
+      if (!product) {
+        notify(language === 'ar' ? 'أضف منتجًا أولاً لمعاينة صفحة المنتج.' : 'Add a product to preview its page.')
+        setDesignPage('catalog')
+        navigate('/catalog', 'shop')
+        return
+      }
+      setSelectedProduct(product)
+      navigate(`/product/${encodeURIComponent(product.id)}`, 'product')
+    } else if (page === 'account') navigate('/account', 'account')
+    else if (page === 'cart') navigate('/cart', 'cart')
+    else if (page === 'checkout') navigate('/checkout', 'checkout')
+    else {
+      setPaymentResultOrderId('')
+      setPaymentResult(null)
+      navigate('/payment-result', 'payment-result')
+    }
+  }
+
+  function openDesignEditor() {
+    if (user?.role !== 'ADMIN') return
+    designReturnRef.current = { view, path: window.location.pathname }
+    setPageDesignDrafts(savedPageDesigns)
+    setDesignPage('home')
+    setSelectedDesignItem('')
+    setDesignEditorOpen(true)
+    navigate('/', 'home')
+  }
+
+  function closeDesignEditor(discardChanges: boolean) {
+    if (discardChanges) setPageDesignDrafts(savedPageDesigns)
+    setDesignEditorOpen(false)
+    setSelectedDesignItem('')
+    const returnTo = designReturnRef.current
+    designReturnRef.current = null
+    if (returnTo) {
+      window.history.replaceState({}, '', returnTo.path)
+      setView(returnTo.view)
+    }
+  }
+
+  function updateDesignField<K extends keyof Omit<PageDesign, 'offsets'>>(key: K, value: PageDesign[K]) {
+    setPageDesignDrafts((current) => ({
+      ...current,
+      [designPage]: { ...current[designPage], [key]: value },
+    }))
+  }
+
+  async function publishPageDesign() {
+    try {
+      const settings = await api('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ page_designs: JSON.stringify(pageDesignDrafts) }),
+      })
+      setStoreSettings(settings)
+      notify(language === 'ar' ? 'تم نشر التصميم للجميع؛ حدّث الصفحات المفتوحة لرؤية التغيير.' : 'Design published for everyone. Refresh open pages to see it.')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'تعذر نشر التصميم')
+    }
   }
 
   function openShop() {
@@ -1368,9 +1608,22 @@ export default function App() {
     )
   }
 
+  const designerPage = pageDesignDrafts[designPage]
+  const designPageNames: Record<PageDesignId, string> = {
+    home: language === 'ar' ? 'الرئيسية' : 'Home',
+    catalog: language === 'ar' ? 'الكتالوج والمتجر' : 'Catalog and store',
+    product: language === 'ar' ? 'تفاصيل المنتج' : 'Product details',
+    cart: language === 'ar' ? 'سلة التسوق' : 'Shopping cart',
+    checkout: language === 'ar' ? 'إتمام الطلب' : 'Checkout',
+    account: language === 'ar' ? 'حساب العميل' : 'Customer account',
+    about: language === 'ar' ? 'عن المركز' : 'About',
+    contact: language === 'ar' ? 'تواصل معنا' : 'Contact',
+    'payment-result': language === 'ar' ? 'نتيجة الدفع' : 'Payment result',
+  }
+
   return (
     <div className="app">
-      <header className="topbar">
+      <header className="topbar" data-design-item="site-header">
         <button className="brand" onClick={() => navigate('/','home')} aria-label={language === 'ar' ? 'العودة للرئيسية' : 'Go to home'}>
           <img className="brand-logo" src={assetUrl(storeSettings.logo_url || '/logo.png')} alt={tx('شعار سنتــــر الأزهر')} />
           <span><strong>{tx(storeSettings.store_name || 'سنتــــر الأزهر')}</strong><small>{tx(storeSettings.store_location || 'شبين القناطر')}</small></span>
@@ -1421,9 +1674,9 @@ export default function App() {
       </header>
 
       {view === 'home' && (
-        <main className="home-page">
-          <section className="home-hero">
-            <div className="home-hero-copy">
+        <main className="home-page" data-design-item="home-page">
+          <section className="home-hero" data-design-item="home-hero">
+            <div className="home-hero-copy" data-design-item="home-hero-copy">
               <span className="home-kicker"><i aria-hidden="true"></i>{contentText(language, storeSettings, 'home_kicker', 'أقسام متنوعة تحت سقف واحد')}</span>
               <h1>{contentText(language, storeSettings, 'home_title', 'سنتر متعدد الأقسام')} <em>{contentText(language, storeSettings, 'home_emphasis', 'مختص بكل ما يخص الأزهر')}</em></h1>
               <p>{contentText(language, storeSettings, 'home_description', 'من الزي الأزهري والكتب إلى مستلزمات العبادة والهدايا والطباعة؛ تعرّف على أقسام مركز الأزهر وتواصل معنا للاستفسار عن المتاح.')}</p>
@@ -1433,7 +1686,7 @@ export default function App() {
               </div>
               <div className="home-location"><span aria-hidden="true">⌖</span>{tx(storeSettings.store_location || 'شبين القناطر')}{language === 'ar' ? '، القليوبية' : ', Qalyubia'}</div>
             </div>
-            <div className="home-visual" aria-hidden="true">
+            <div className="home-visual" aria-hidden="true" data-design-item="home-visual">
               <div className="home-orbit home-orbit-one"></div>
               <div className="home-orbit home-orbit-two"></div>
               <div className="home-photo home-photo-main"><img src={storeSettings.home_image_main || '/about-gallery/library-shelves.png'} alt="" /></div>
@@ -1445,7 +1698,7 @@ export default function App() {
             <div className="hero-scroll-cue" aria-hidden="true"><span></span></div>
           </section>
 
-          <div className="home-ticker" aria-label={language === 'ar' ? 'أقسام المركز' : 'Center departments'}>
+          <div className="home-ticker" aria-label={language === 'ar' ? 'أقسام المركز' : 'Center departments'} data-design-item="home-ticker">
             <div className="home-ticker-track">
               {[0, 1].map((repeat) => <span className="home-ticker-group" key={repeat}>
                 {departments.map((department) => <span key={department.id}><i aria-hidden="true">✦</i>{language === 'ar' ? storeSettings[department.titleKey] || department.arTitle : department.enTitle}</span>)}
@@ -1453,14 +1706,14 @@ export default function App() {
             </div>
           </div>
 
-          <section className="home-departments" id="home-departments">
+          <section className="home-departments" id="home-departments" data-design-item="home-departments">
             <div className="home-section-heading">
               <div><span className="section-eyebrow">{contentText(language, storeSettings, 'home_departments_eyebrow', 'أقسام سنتر الأزهر')}</span><h2>{contentText(language, storeSettings, 'home_departments_title', 'كل ما تحتاجه… في مكان واحد')}</h2><p>{contentText(language, storeSettings, 'home_departments_description', 'تعرّف على مجالات المركز، واسألنا عن المنتجات والخدمات المتاحة.')}</p></div>
               <button className="text-link" onClick={openShop}>{language === 'ar' ? 'تصفح المتجر' : 'Browse store'}<span aria-hidden="true">←</span></button>
             </div>
             <div className="departments-grid">
               {departments.map((department, index) => (
-                <article className="department-card" key={department.id} style={{ animationDelay: `${index * 70}ms` }}>
+                <article className="department-card" key={department.id} style={{ animationDelay: `${index * 70}ms` }} data-design-item={`department-${department.id}`}>
                   <div className={`department-visual ${(storeSettings[department.imageKey] || department.image) ? '' : 'department-visual-symbol'}`}>
                     {(storeSettings[department.imageKey] || department.image)
                       ? <img src={storeSettings[department.imageKey] || department.image} alt="" loading="lazy" decoding="async" />
@@ -1478,7 +1731,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="home-about-band">
+          <section className="home-about-band" data-design-item="home-about">
             <div className="home-about-copy">
               <span className="section-eyebrow">{contentText(language, storeSettings, 'home_intro_eyebrow', 'أهلاً بك في سنتر الأزهر')}</span>
               <h2>{contentText(language, storeSettings, 'home_intro_title', 'وجهة واحدة لأقسام أزهرية متعددة')}</h2>
@@ -1492,7 +1745,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="home-contact-cta">
+          <section className="home-contact-cta" data-design-item="home-contact">
             <div><span className="section-eyebrow">{contentText(language, storeSettings, 'home_contact_eyebrow', 'تحتاج مساعدة؟')}</span><h2>{contentText(language, storeSettings, 'home_contact_title', 'اسألنا عن قسم أو خدمة')}</h2><p>{contentText(language, storeSettings, 'home_contact_description', 'تواصل معنا مباشرة لمعرفة التفاصيل والتوافر.')}</p></div>
             <div className="home-contact-actions">
               <a className="home-primary-button" href={whatsappUrl} target="_blank" rel="noopener noreferrer">{contentText(language, storeSettings, 'home_contact_button', 'راسلنا على واتساب')}<span aria-hidden="true">↗</span></a>
@@ -1504,7 +1757,7 @@ export default function App() {
 
       {view === 'shop' && (
         <>
-          <section className="hero">
+          <section className="hero" data-design-item="catalog-hero">
             <div className="hero-copy">
               <span className="eyebrow">{contentText(language, storeSettings, 'hero_eyebrow', 'كل ما يخص الأزهر وقراءة القرآن')}</span>
               <h1>{language === 'ar' ? (storeSettings.hero_title || 'اختيارات تعينك على') : 'Thoughtfully selected for you'} <em>{language === 'ar' ? (storeSettings.hero_emphasis || 'الخير') : 'every day'}</em></h1>
@@ -1518,7 +1771,7 @@ export default function App() {
             </div>
           </section>
 
-          <main id="catalog" className="catalog">
+          <main id="catalog" className="catalog" data-design-item="catalog-content">
             <aside>
               <h2>{copy.catalog}</h2>
               <button className={activeCategory === 'all' ? 'active' : ''} onClick={() => setActiveCategory('all')}>
@@ -1560,7 +1813,7 @@ export default function App() {
               ) : (
                 <div className="product-grid">
                   {filtered.map((product) => (
-                    <article className="product-card" key={product.id}>
+                    <article className="product-card" key={product.id} data-design-item={`product-${product.id}`}>
                       {product.is_featured === 1 && <span className="badge">{tx("الأكثر طلباً")}</span>}
                       <ProductArt product={product} language={language} />
                       <small>{tx(product.category_name)}</small>
@@ -1582,7 +1835,7 @@ export default function App() {
       )}
 
       {view === 'cart' && (
-        <main className="page cart-page">
+        <main className="page cart-page" data-design-item="cart-page">
           <div className="page-title"><span>{tx("مراجعة مشترياتك")}</span><h1>{tx("سلة التسوق")}</h1></div>
           {cart.length === 0 ? (
             <div className="empty tall"><b>{language === 'ar' ? 'السلة فارغة' : 'Your cart is empty'}</b><p>{language === 'ar' ? 'أضف بعض المنتجات المختارة ثم عد هنا.' : 'Add products and come back here.'}</p><button onClick={openShop}>{language === 'ar' ? 'تصفح المنتجات' : 'Browse products'}</button></div>
@@ -1608,7 +1861,7 @@ export default function App() {
       )}
 
       {view === 'checkout' && (
-        <main className="page checkout-page">
+        <main className="page checkout-page" data-design-item="checkout-page">
           <div className="page-title"><span>{language === 'ar' ? 'طريقة الدفع والتوصيل' : 'Payment and delivery'}</span><h1>{language === 'ar' ? 'إتمام الطلب' : 'Checkout'}</h1></div>
           <form className="checkout-form" onSubmit={submitOrder}>
             <section>
@@ -1639,8 +1892,8 @@ export default function App() {
       )}
 
       {view === 'payment-result' && (
-        <main className="page payment-result-page">
-          <section className="payment-result-card">
+        <main className="page payment-result-page" data-design-item="payment-result-page">
+          <section className="payment-result-card" data-design-item="payment-result-card">
             {!paymentResultOrderId
               ? <><h1>{tx("تعذر تحديد الطلب")}</h1><p>{tx("لم يصل رقم الطلب من بوابة الدفع.")}</p></>
               : paymentResult?.paymentStatus === 'PAID'
@@ -1663,9 +1916,9 @@ export default function App() {
       )}
 
       {view === 'product' && selectedProduct && (
-        <main className="page product-page">
+        <main className="page product-page" data-design-item="product-page">
           <button className="back-button" onClick={() => navigate('/catalog','shop')}>← {language === 'ar' ? 'العودة للمتجر' : 'Back to store'}</button>
-          <div className="product-detail">
+          <div className="product-detail" data-design-item={`product-detail-${selectedProduct.id}`}>
             <div className="product-detail-image"><ProductArt product={selectedProduct} large language={language} /></div>
             <div className="product-detail-info">
               <small>{tx(selectedProduct.category_name)}</small>
@@ -1685,21 +1938,21 @@ export default function App() {
       )}
 
       {view === 'about' && (
-        <main className="page info-page about-page">
+        <main className="page info-page about-page" data-design-item="about-page">
           <div className="info-hero">
             <span>{contentText(language, storeSettings, 'about_eyebrow', 'تعرف علينا')}</span>
             <h1>{contentText(language, storeSettings, 'about_title', 'سنتــــر الأزهر')}</h1>
             <p>{contentText(language, storeSettings, 'about_description', 'مكتبة ومستلزمات أزهرية في شبين القناطر، محافظة القليوبية.')}</p>
           </div>
           {visibleGalleryItems.length > 0 && (
-            <section className="about-gallery-section" aria-label={language === 'ar' ? 'صور المركز' : 'Center photos'}>
+            <section className="about-gallery-section" aria-label={language === 'ar' ? 'صور المركز' : 'Center photos'} data-design-item="about-gallery">
               <div className="about-gallery-heading">
                 <div><span className="about-eyebrow">{contentText(language, storeSettings, 'about_gallery_eyebrow', 'من صور المركز')}</span><h2>{contentText(language, storeSettings, 'about_gallery_title', 'المكتبة ومقتنياتها')}</h2></div>
                 <p>{contentText(language, storeSettings, 'about_gallery_description', 'صور منفصلة من الصور التي شاركتها.')}</p>
               </div>
               <div className="about-gallery">
                 {visibleGalleryItems.map((item) => (
-                  <figure className="about-photo-card" key={item.id}>
+                  <figure className="about-photo-card" key={item.id} data-design-item={`about-photo-${item.id}`}>
                     <a href={assetUrl(item.image_url)} target="_blank" rel="noopener noreferrer">
                       <img src={assetUrl(item.image_url)} alt={localizedText(language, item.title)} loading="lazy" decoding="async" />
                     </a>
@@ -1710,9 +1963,9 @@ export default function App() {
             </section>
           )}
           {visibleAboutSections.length > 0 && (
-            <section className="about-content-sections" aria-label={language === 'ar' ? 'أقسام المركز الإضافية' : 'Additional center sections'}>
+            <section className="about-content-sections" aria-label={language === 'ar' ? 'أقسام المركز الإضافية' : 'Additional center sections'} data-design-item="about-content">
               {visibleAboutSections.map((item) => (
-                <article className={`about-content-card ${item.image_url ? 'has-image' : ''}`} key={item.id}>
+                <article className={`about-content-card ${item.image_url ? 'has-image' : ''}`} key={item.id} data-design-item={`about-section-${item.id}`}>
                   {item.image_url && <img src={assetUrl(item.image_url)} alt={localizedText(language, item.title)} loading="lazy" decoding="async" />}
                   <div><span className="about-eyebrow">{language === 'ar' ? 'من محتوى المركز' : 'From the center'}</span><h2>{tx(item.title)}</h2><p>{tx(item.description)}</p></div>
                 </article>
@@ -1723,23 +1976,23 @@ export default function App() {
       )}
 
       {view === 'contact' && (
-        <main className="page info-page">
+        <main className="page info-page" data-design-item="contact-page">
           <div className="page-title"><span>{contentText(language, storeSettings, 'contact_eyebrow', 'نحن هنا لخدمتك')}</span><h1>{contentText(language, storeSettings, 'contact_title', 'تواصل معنا')}</h1></div>
-          <div className="contact-grid">
-            <article className="contact-address-card"><b>📍 {language === 'ar' ? 'عنواننا' : 'Our address'}</b><p>{tx(storeAddress)}</p><a href={storeMapUrl} target="_blank" rel="noopener noreferrer">{language === 'ar' ? 'افتح الموقع على خرائط Google' : 'Open in Google Maps'} ↗</a></article>
-            <article><b>🟢 {language === 'ar' ? 'واتساب' : 'WhatsApp'}</b><p><a href={whatsappUrl} target="_blank" rel="noopener noreferrer">{storeSettings.store_whatsapp || '+20 1067920688'}</a></p></article>
-            <article><b>✉️ {language === 'ar' ? 'البريد الإلكتروني' : 'Email'}</b><p><a href={`mailto:${storeEmail}`}>{storeEmail}</a></p></article>
-            <article><b>🔵 {language === 'ar' ? 'فيسبوك' : 'Facebook'}</b><p><a href={storeFacebook} target="_blank" rel="noopener noreferrer">{language === 'ar' ? 'صفحة المركز' : 'Center page'}</a></p></article>
-            <article><b>📷 Instagram</b><p><a href={storeInstagram} target="_blank" rel="noopener noreferrer">@alazhar.center.eg</a></p></article>
-            <article><b>▶️ YouTube</b><p><a href={storeYoutube} target="_blank" rel="noopener noreferrer">@AlAzharCenter</a></p></article>
-            <article><b>💬 {language === 'ar' ? 'المساعد' : 'Assistant'}</b><p>{contentText(language, storeSettings, 'contact_assistant_description', 'اسأل المساعد الظاهر أسفل الشاشة.')}</p></article>
-            <article><b>📦 {language === 'ar' ? 'الطلبات' : 'Orders'}</b><p>{contentText(language, storeSettings, 'contact_orders_description', 'الدفع عند الاستلام ومتابعة حالة الطلب من الحساب.')}</p></article>
+          <div className="contact-grid" data-design-item="contact-grid">
+            <article className="contact-address-card" data-design-item="contact-address"><b>📍 {language === 'ar' ? 'عنواننا' : 'Our address'}</b><p>{tx(storeAddress)}</p><a href={storeMapUrl} target="_blank" rel="noopener noreferrer">{language === 'ar' ? 'افتح الموقع على خرائط Google' : 'Open in Google Maps'} ↗</a></article>
+            <article data-design-item="contact-whatsapp"><b>🟢 {language === 'ar' ? 'واتساب' : 'WhatsApp'}</b><p><a href={whatsappUrl} target="_blank" rel="noopener noreferrer">{storeSettings.store_whatsapp || '+20 1067920688'}</a></p></article>
+            <article data-design-item="contact-email"><b>✉️ {language === 'ar' ? 'البريد الإلكتروني' : 'Email'}</b><p><a href={`mailto:${storeEmail}`}>{storeEmail}</a></p></article>
+            <article data-design-item="contact-facebook"><b>🔵 {language === 'ar' ? 'فيسبوك' : 'Facebook'}</b><p><a href={storeFacebook} target="_blank" rel="noopener noreferrer">{language === 'ar' ? 'صفحة المركز' : 'Center page'}</a></p></article>
+            <article data-design-item="contact-instagram"><b>📷 Instagram</b><p><a href={storeInstagram} target="_blank" rel="noopener noreferrer">@alazhar.center.eg</a></p></article>
+            <article data-design-item="contact-youtube"><b>▶️ YouTube</b><p><a href={storeYoutube} target="_blank" rel="noopener noreferrer">@AlAzharCenter</a></p></article>
+            <article data-design-item="contact-assistant"><b>💬 {language === 'ar' ? 'المساعد' : 'Assistant'}</b><p>{contentText(language, storeSettings, 'contact_assistant_description', 'اسأل المساعد الظاهر أسفل الشاشة.')}</p></article>
+            <article data-design-item="contact-orders"><b>📦 {language === 'ar' ? 'الطلبات' : 'Orders'}</b><p>{contentText(language, storeSettings, 'contact_orders_description', 'الدفع عند الاستلام ومتابعة حالة الطلب من الحساب.')}</p></article>
           </div>
         </main>
       )}
 
       {view === 'account' && user && (
-        <main className="page account-page">
+        <main className="page account-page" data-design-item="account-page">
           <div className="page-title"><span>{language === 'ar' ? 'إعداداتك الشخصية' : 'Your personal settings'}</span><h1>{language === 'ar' ? 'حسابي' : 'My account'}</h1></div>
           <div className="account-layout">
             <section className="account-profile-card">
@@ -1839,6 +2092,7 @@ export default function App() {
             <button className={adminTab === 'categories' ? 'active' : ''} onClick={() => setAdminTab('categories')}>{language === 'ar' ? 'التصنيفات' : 'Categories'}</button>
             <button className={adminTab === 'settings' ? 'active' : ''} onClick={() => setAdminTab('settings')}>{language === 'ar' ? 'إعدادات الموقع' : 'Store settings'}</button>
             <button className={adminTab === 'content' ? 'active' : ''} onClick={() => setAdminTab('content')}>{language === 'ar' ? 'محتوى الصفحات' : 'Page content'}</button>
+            <button onClick={openDesignEditor}>{language === 'ar' ? 'محرر الصفحات' : 'Page designer'}</button>
             <button className={adminTab === 'users' ? 'active' : ''} onClick={() => setAdminTab('users')}>{language === 'ar' ? 'الحسابات' : 'Accounts'}</button>
           </nav>
 
@@ -1848,11 +2102,11 @@ export default function App() {
                 {[
                   [tx('طلبات قيد المتابعة'), adminOrders.filter((order) => ['PENDING', 'CONFIRMED', 'SHIPPED'].includes(order.status)).length, '↗'],
                   [tx('منتجات منشورة'), adminProducts.filter((product) => product.is_active === 1).length, '▣'],
-                  [tx('تحتاج إعادة طلب'), adminProducts.filter((product) => product.is_active === 1 && product.stock <= 5).length, '⚑'],
+                  [tx('مخزون منخفض (٥ قطع أو أقل)'), adminProducts.filter((product) => product.is_active === 1 && product.stock <= 5).length, '⚠'],
                   [tx('تصنيفات'), categories.length, '▤'],
                   [tx('لمسات آخر 30 يوم'), touchAnalytics.total, '⌁'],
                 ].map(([label, value, icon]) => (
-                  <article className="admin-metric-card" key={String(label)}>
+                  <article className="admin-metric-card" key={String(label)} title={String(label) === tx('مخزون منخفض (٥ قطع أو أقل)') ? (language === 'ar' ? 'عدد المنتجات المنشورة التي تبقى منها ٥ قطع أو أقل.' : 'Published products with 5 or fewer items in stock.') : undefined}>
                     <span aria-hidden="true">{icon}</span><small>{label}</small><strong>{value}</strong>
                   </article>
                 ))}
@@ -1863,6 +2117,7 @@ export default function App() {
                 <button onClick={() => setAdminTab('orders')}>{language === 'ar' ? 'مراجعة الطلبات' : 'Review orders'}<span aria-hidden="true">→</span></button>
                 <button onClick={() => setAdminTab('categories')}>{tx('إدارة التصنيفات')}<span aria-hidden="true">→</span></button>
                 <button onClick={() => setAdminTab('settings')}>{tx('تعديل الموقع')}<span aria-hidden="true">→</span></button>
+                <button onClick={openDesignEditor}>{language === 'ar' ? 'محرر الصفحات' : 'Page designer'}<span aria-hidden="true">✦</span></button>
                 <button onClick={() => setAdminTab('analytics')}>{tx('الإحصاءات')}<span aria-hidden="true">→</span></button>
                 <button onClick={() => setAdminTab('chat-audit')}>{tx('مراجعة المساعد')}<span aria-hidden="true">→</span></button>
               </section>
@@ -2352,7 +2607,7 @@ export default function App() {
         {!chatOpen && <button className="chat-button" onClick={() => setChatOpen(true)} aria-label={language === 'ar' ? 'فتح مساعد سنتر الأزهر' : 'Open Al Azhar Center assistant'}><span aria-hidden="true">✦</span><i aria-hidden="true"></i></button>}
       </div>
       {toast && <div className="toast">{toast}</div>}
-      <footer className="site-footer">
+      <footer className="site-footer" data-design-item="site-footer">
         <div className="footer-main">
           <div className="footer-brand-block">
             <button className="footer-brand" onClick={() => navigate('/','home')}>
@@ -2396,6 +2651,62 @@ export default function App() {
           <span>{contentText(language, storeSettings, 'footer_text', 'الزي الأزهري • الكتب • الهدايا • مستلزمات العبادة')}</span>
         </div>
       </footer>
+      {designEditorOpen && (
+        <aside className="page-designer" aria-label={language === 'ar' ? 'محرر تصميم الصفحات' : 'Page design editor'}>
+          <div className="page-designer-heading">
+            <div>
+              <h2>{language === 'ar' ? 'محرر تصميم الموقع' : 'Site design editor'}</h2>
+              <p>{language === 'ar' ? 'معاينة مباشرة — التغييرات غير منشورة بعد' : 'Live preview — changes are not published yet'}</p>
+            </div>
+            <button type="button" className="page-designer-close" onClick={() => closeDesignEditor(true)} aria-label={language === 'ar' ? 'إغلاق المحرر' : 'Close editor'}>×</button>
+          </div>
+
+          <label className="page-designer-page">
+            {language === 'ar' ? 'الصفحة المراد معاينتها وتعديلها' : 'Page to preview and edit'}
+            <select value={designPage} onChange={(event) => previewDesignPage(event.target.value as PageDesignId)}>
+              {pageDesignIds.map((id) => <option value={id} key={id}>{designPageNames[id]}</option>)}
+            </select>
+          </label>
+
+          <div className="page-designer-colors">
+            <label>{language === 'ar' ? 'خلفية الموقع' : 'Page background'}<input type="color" value={designerPage.background || (theme === 'dark' ? '#172019' : '#f3f5f0')} onChange={(event) => updateDesignField('background', event.target.value)} /></label>
+            <label>{language === 'ar' ? 'اللون الرئيسي' : 'Primary color'}<input type="color" value={designerPage.accent || siteAccentColor} onChange={(event) => updateDesignField('accent', event.target.value)} /></label>
+            <label>{language === 'ar' ? 'لون النص' : 'Text color'}<input type="color" value={designerPage.text || (theme === 'dark' ? '#edf4ef' : '#26332b')} onChange={(event) => updateDesignField('text', event.target.value)} /></label>
+            <label>{language === 'ar' ? 'خلفية البطاقات' : 'Card background'}<input type="color" value={designerPage.card || (theme === 'dark' ? '#202820' : '#fffefa')} onChange={(event) => updateDesignField('card', event.target.value)} /></label>
+            <label>{language === 'ar' ? 'خلفية الأزرار' : 'Button background'}<input type="color" value={designerPage.buttonBackground || designerPage.accent || siteAccentColor} onChange={(event) => updateDesignField('buttonBackground', event.target.value)} /></label>
+            <label>{language === 'ar' ? 'نص الأزرار' : 'Button text'}<input type="color" value={designerPage.buttonText || '#ffffff'} onChange={(event) => updateDesignField('buttonText', event.target.value)} /></label>
+          </div>
+
+          <label className="page-designer-range">
+            <span>{language === 'ar' ? 'استدارة الأزرار' : 'Button radius'} <b>{designerPage.radius}px</b></span>
+            <input type="range" min="0" max="32" value={designerPage.radius} onChange={(event) => updateDesignField('radius', Number(event.target.value))} />
+          </label>
+          <label className="page-designer-range">
+            <span>{language === 'ar' ? 'بروز الأزرار' : 'Button depth'} <b>{designerPage.depth}px</b></span>
+            <input type="range" min="0" max="18" value={designerPage.depth} onChange={(event) => updateDesignField('depth', Number(event.target.value))} />
+          </label>
+
+          <div className="page-designer-selection">
+            <b>{language === 'ar' ? 'العنصر المحدد' : 'Selected element'}: {selectedDesignItem || (language === 'ar' ? 'لا يوجد — اضغط على عنصر بالمعاينة' : 'None — select an item in the preview')}</b>
+            <p>{language === 'ar' ? 'اضغط على أي إطار بنفسجي في المعاينة واسحبه للمكان المطلوب.' : 'Select a purple-outlined item in the preview and drag it into place.'}</p>
+            {selectedDesignItem && (
+              <button type="button" onClick={() => setPageDesignDrafts((current) => {
+                const offsets = { ...current[designPage].offsets }
+                delete offsets[selectedDesignItem]
+                return { ...current, [designPage]: { ...current[designPage], offsets } }
+              })}>{language === 'ar' ? 'إرجاع العنصر لمكانه' : 'Reset element position'}</button>
+            )}
+          </div>
+
+          <button type="button" className="page-designer-reset" onClick={() => setPageDesignDrafts((current) => ({ ...current, [designPage]: emptyPageDesign() }))}>
+            {language === 'ar' ? 'إعادة تصميم هذه الصفحة للوضع الافتراضي' : 'Reset this page design'}
+          </button>
+          <div className="page-designer-actions">
+            <button type="button" className="admin-save" onClick={publishPageDesign}>{language === 'ar' ? 'نشر للجميع' : 'Publish for everyone'}</button>
+            <button type="button" onClick={() => closeDesignEditor(true)}>{language === 'ar' ? 'إلغاء المعاينة' : 'Cancel preview'}</button>
+          </div>
+        </aside>
+      )}
     </div>
   )
 }
