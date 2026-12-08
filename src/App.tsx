@@ -738,6 +738,10 @@ export default function App() {
     : 'Hello, I would like to ask about available products and prices.')
   const whatsappNumber = (storeSettings.store_whatsapp || '+20 1067920688').replace(/\D/g, '') || '201067920688'
   const whatsappUrl = `https://wa.me/${whatsappNumber}`
+  const missingProduct = search.trim() || categories.find((category) => category.id === activeCategory)?.name || (language === 'ar' ? 'منتج غير موجود في الكتالوج' : 'a product not listed in the catalog')
+  const missingProductUrl = `${whatsappUrl}?text=${encodeURIComponent(language === 'ar'
+    ? `السلام عليكم، لم أجد "${missingProduct}" في المتجر. هل يمكن مساعدتي؟`
+    : `Hello, I could not find "${missingProduct}" in the store. Can you help?`)}`
   const productInquiryUrl = (product: Product) => {
     const message = language === 'ar'
       ? `السلام عليكم، ما سعر وتوافر المنتج: ${product.name}؟`
@@ -1707,6 +1711,41 @@ export default function App() {
             </div>
           </div>
 
+          <section className="home-products" data-design-item="home-products">
+            <div className="home-section-heading">
+              <div>
+                <span className="section-eyebrow">{language === 'ar' ? 'منتجات المتجر' : 'From our store'}</span>
+                <h2>{language === 'ar' ? 'ابدأ باكتشاف المنتجات المتاحة' : 'Discover available products'}</h2>
+                <p>{language === 'ar' ? 'تصفح المنتجات المنشورة، أو اسألنا مباشرة عن أي منتج أو خدمة أخرى.' : 'Browse published products, or ask us about anything else.'}</p>
+              </div>
+              <button className="text-link" onClick={openShop}>{language === 'ar' ? 'عرض كل المنتجات' : 'View all products'}<span aria-hidden="true">←</span></button>
+            </div>
+            {products.length > 0 ? (
+              <div className="product-grid home-product-grid">
+                {products.slice(0, 6).map((product) => (
+                  <article className="product-card" key={product.id}>
+                    {product.is_featured === 1 && <span className="badge">{tx('الأكثر طلباً')}</span>}
+                    <ProductArt product={product} language={language} />
+                    <small>{tx(product.category_name)}</small>
+                    <h3><button className="product-title-link" onClick={() => openProduct(product)}>{tx(product.name)}</button></h3>
+                    <p>{tx(product.description)}</p>
+                    <div className="price-row">
+                      <div><strong>{product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(product.price, language)}</strong></div>
+                      {product.price_on_request === 1
+                        ? <a className="price-inquiry-button" href={productInquiryUrl(product)} target="_blank" rel="noopener noreferrer">{tx('استعلم عن السعر')}</a>
+                        : <button disabled={product.stock < 1} onClick={() => addToCart(product)}>{product.stock < 1 ? copy.soldOut : `${copy.add} +`}</button>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="home-products-empty">
+                <p>{language === 'ar' ? 'اسألنا عن المنتجات المتاحة أو اطلب منتجًا غير ظاهر هنا.' : 'Ask us what is available or request a product that is not listed.'}</p>
+                <a className="home-primary-button" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer">{language === 'ar' ? 'اسألنا على واتساب' : 'Ask us on WhatsApp'}<span aria-hidden="true">↗</span></a>
+              </div>
+            )}
+          </section>
+
           <section className="home-departments" id="home-departments" data-design-item="home-departments">
             <div className="home-section-heading">
               <div><span className="section-eyebrow">{contentText(language, storeSettings, 'home_departments_eyebrow', 'أقسام سنتر الأزهر')}</span><h2>{contentText(language, storeSettings, 'home_departments_title', 'كل ما تحتاجه… في مكان واحد')}</h2><p>{contentText(language, storeSettings, 'home_departments_description', 'تعرّف على مجالات المركز، واسألنا عن المنتجات والخدمات المتاحة.')}</p></div>
@@ -1808,7 +1847,13 @@ export default function App() {
                       </a>
                     </>
                   ) : (
-                    <><b>{copy.noResults}</b><p>{language === 'ar' ? 'جرّب اسمًا آخر أو تصنيفًا مختلفًا.' : 'Try another name or category.'}</p></>
+                    <>
+                      <b>{copy.noResults}</b>
+                      <p>{language === 'ar' ? 'جرّب اسمًا آخر أو تصنيفًا مختلفًا، أو اسألنا وسنساعدك.' : 'Try another name or category, or ask us and we will help.'}</p>
+                      <a className="empty-whatsapp-link" href={missingProductUrl} target="_blank" rel="noopener noreferrer">
+                        {language === 'ar' ? 'اسأل عن المنتج على واتساب' : 'Ask about it on WhatsApp'}
+                      </a>
+                    </>
                   )}
                 </div>
               ) : (
@@ -2572,6 +2617,9 @@ export default function App() {
           </section>
         </div>
       )}
+      <a className="whatsapp-float" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer" aria-label={language === 'ar' ? 'اسألنا على واتساب عن أي منتج أو خدمة' : 'Ask us on WhatsApp about any product or service'}>
+        <span aria-hidden="true">↗</span>{language === 'ar' ? 'واتساب لأي استفسار' : 'Ask us on WhatsApp'}
+      </a>
       <div className={`chat-widget ${chatOpen ? 'open' : ''}`}>
         {chatOpen && (
           <section className="chat-panel">

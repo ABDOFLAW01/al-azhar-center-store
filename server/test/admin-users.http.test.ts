@@ -134,6 +134,27 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(priceAdded.data.price, 250)
     assert.equal(priceAdded.data.price_on_request, 0)
 
+    const additionalProducts = []
+    for (let index = 1; index <= 6; index += 1) {
+      const created = await request('/api/admin/products', 'POST', {
+        name: `Additional product ${index}`,
+        categoryId,
+        price: index * 10,
+        stock: 2,
+        isActive: true,
+      }, adminCookie)
+      assert.equal(created.response.status, 201)
+      additionalProducts.push(created.data)
+    }
+    const allAdminProducts = await request('/api/admin/products', 'GET', undefined, adminCookie)
+    for (const product of [productId, priceOnRequestProduct.data.id, ...additionalProducts.map((item: any) => item.id)]) {
+      assert.ok(allAdminProducts.data.some((item: any) => item.id === product), `Missing product ${product} after adding products`)
+    }
+    const allPublicProducts = await request('/api/products')
+    for (const product of additionalProducts) {
+      assert.ok(allPublicProducts.data.some((item: any) => item.id === product.id), `Missing published product ${product.id}`)
+    }
+
     const paymentOptionsBeforeSetup = await request('/api/payments/options')
     assert.deepEqual(paymentOptionsBeforeSetup.data.methods, ['COD'])
     const unavailablePaymob = await request('/api/orders', 'POST', {
