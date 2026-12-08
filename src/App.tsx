@@ -33,9 +33,16 @@ type Category = { id: string; name: string; slug: string }
 type Product = {
   id: string; category_id: string; category_name: string; name: string; description: string
   price: number; price_on_request?: number; old_price: number|null; stock: number; image_url: string; is_featured: number
-  is_active: number; sku?: string; barcode?: string; brand?: string; unit?: string
+  is_active: number; is_bundle?: number; sku?: string; barcode?: string; brand?: string; unit?: string
 }
 type CartItem = { product: Product; quantity: number }
+type ProductReview = { id: string; customer_label: string; rating: number; comment: string; created_at: string }
+type ProductReviewSummary = { count: number; average: number; reviews: ProductReview[] }
+type GuestOrderAccess = { orderId: string; trackingToken: string }
+type GuestOrderStatus = {
+  id: string; status: string; total: number; payment_status: string; created_at: string
+  items: Array<{ product_name: string; quantity: number }>
+}
 type StoreSettings = Record<string, string>
 type ChatMessage = { from: 'bot'|'user'; text: string; isError?: boolean }
 type SiteContentItem = {
@@ -203,6 +210,20 @@ function designIdForView(view: AppView): PageDesignId|null {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
+const META_PIXEL_ID = import.meta.env.VITE_META_PIXEL_ID?.trim() ?? ''
+
+type MetaPixelFunction = ((...args: unknown[]) => void) & {
+  callMethod?: (...args: unknown[]) => void
+  queue: unknown[][]
+  loaded: boolean
+  version: string
+}
+
+declare global {
+  interface Window {
+    fbq?: MetaPixelFunction
+  }
+}
 
 function assetUrl(url: string) {
   if (!url || /^(?:data:|blob:|https?:\/\/|\/\/)/i.test(url)) return url
@@ -789,10 +810,31 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [orderId, setOrderId] = useState('')
   const [orderSubmitting, setOrderSubmitting] = useState(false)
+  const [guestOrderAccess, setGuestOrderAccess] = useState<GuestOrderAccess|null>(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('al-azhar-guest-order') || 'null')
+      return saved && typeof saved.orderId === 'string' && typeof saved.trackingToken === 'string' ? saved : null
+    } catch { return null }
+  })
+  const [guestOrderStatus, setGuestOrderStatus] = useState<GuestOrderStatus|null>(null)
+  const [guestTrackingOpen, setGuestTrackingOpen] = useState(false)
+  const [guestTrackingBusy, setGuestTrackingBusy] = useState(false)
+  const [guestTrackingError, setGuestTrackingError] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<'COD'|'PAYMOB'>('COD')
   const [paymobEnabled, setPaymobEnabled] = useState(false)
   const [paymentResultOrderId, setPaymentResultOrderId] = useState('')
   const [paymentResult, setPaymentResult] = useState<PaymentResult|null>(null)
+  const [productReviewSummary, setProductReviewSummary] = useState<ProductReviewSummary>({ count: 0, average: 0, reviews: [] })
+  const [reviewOrderId, setReviewOrderId] = useState('')
+  const [reviewSubmitting, setReviewSubmitting] = useState(false)
+  const [reviewComment, setReviewComment] = useState('')
+  const [reviewRating, setReviewRating] = useState(5)
+  const [marketingTrackingConsent, setMarketingTrackingConsent] = useState<'unset'|'granted'|'denied'>(() => {
+    const saved = localStorage.getItem('al-azhar-marketing-consent')
+    return saved === 'granted' || saved === 'denied' ? saved : 'unset'
+  })
+  const [privacySettingsOpen, setPrivacySettingsOpen] = useState(false)
+  const metaPixelInitialized = useRef(false)
   const [adminOrders, setAdminOrders] = useState<any[]>([])
   const [adminProducts, setAdminProducts] = useState<Product[]>([])
   const [touchAnalytics, setTouchAnalytics] = useState<TouchAnalytics>({ since: '', total: 0, byPage: [], byTarget: [], byEvent: [] })
@@ -854,8 +896,8 @@ export default function App() {
   const productInquiryUrl = (product: Product) => {
     const productUrl = `${window.location.origin}/product/${encodeURIComponent(product.id)}`
     const message = language === 'ar'
-      ? `السلام عليكم، أريد الاستفسار عن سعر وتوافر المنتج وتكلفة التوصيل: ${product.name}\n${productUrl}`
-      : `Hello, I would like to ask about the price, availability, and delivery cost for: ${product.name}\n${productUrl}`
+      ? `السلام عليكم، أريد الاستفسار عن سعر وتوافر المنتج: ${product.name}\n${productUrl}`
+      : `Hello, I would like to ask about the price and availability of: ${product.name}\n${productUrl}`
     return `${whatsappUrl}?text=${encodeURIComponent(message)}`
   }
   const storeEmail = storeSettings.store_email || 'abdoflaw01@gmail.com'
@@ -904,6 +946,35 @@ export default function App() {
         notify(`${localizedText(language, 'تعذر الاتصال بالخادم')}: ${detail}`)
       })
   }, [])
+
+  useEffect(() => {
+    if (!META_PIXEL_ID || marketingTrackingConsent !== 'granted' || view === 'admin') return
+    if (!window.fbq) {
+      const pixel = ((...args: unknown[]) => {
+        const current = window.fbq
+        if (current?.callMethod) current.callMethod(...args)
+        else current?.queue.push(args)
+      }) as MetaPixelFunction
+      pixel.queue = []
+      pixel.loaded = true
+      pixel.version = '2.0'
+      window.fbq = pixel
+      const script = document.createElement('script')
+      script.async = true
+      script.src = 'https://connect.facebook.net/en_US/fbevents.js'
+      document.head.appendChild(script)
+    }
+    if (!metaPixelInitialized.current) {
+      window.fbq('init', META_PIXEL_ID)
+      metaPixelInitialized.current = true
+    }
+  }, [marketingTrackingConsent, view])
+
+  useEffect(() => {
+    if (META_PIXEL_ID && marketingTrackingConsent === 'granted' && view !== 'admin' && window.fbq) {
+      window.fbq('track', 'PageView')
+    }
+  }, [view, marketingTrackingConsent])
 
   useEffect(() => {
     const source = new URLSearchParams(window.location.search).get('utm_source')?.trim().toLowerCase()
@@ -1006,6 +1077,26 @@ export default function App() {
   useEffect(() => {
     if (view === 'product' && selectedProduct) recordFunnelEvent('view-content')
   }, [view, selectedProduct?.id])
+
+  useEffect(() => {
+    if (view !== 'product' || !selectedProduct) return
+    let active = true
+    setProductReviewSummary({ count: 0, average: 0, reviews: [] })
+    setReviewOrderId('')
+    Promise.all([
+      api(`/api/reviews/product/${encodeURIComponent(selectedProduct.id)}`),
+      api(`/api/reviews/eligible/${encodeURIComponent(selectedProduct.id)}`),
+    ]).then(([summary, eligibility]) => {
+      if (!active) return
+      setProductReviewSummary(summary)
+      setReviewOrderId(eligibility.orderId || '')
+    }).catch((error: unknown) => {
+      if (!active) return
+      console.error('Unable to load product reviews', error)
+      notify(language === 'ar' ? 'تعذر تحميل تقييمات المنتج الآن.' : 'Unable to load product reviews right now.')
+    })
+    return () => { active = false }
+  }, [view, selectedProduct?.id, user?.id])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -1214,6 +1305,12 @@ export default function App() {
     window.setTimeout(() => setToast(''), 3000)
   }
 
+  function saveTrackingConsent(consent: 'granted'|'denied') {
+    localStorage.setItem('al-azhar-marketing-consent', consent)
+    setMarketingTrackingConsent(consent)
+    setPrivacySettingsOpen(false)
+  }
+
   function navigate(path: string, nextView: AppView) {
     window.history.pushState({}, '', path)
     setView(nextView)
@@ -1240,6 +1337,65 @@ export default function App() {
       method: 'POST',
       body: JSON.stringify({ page: pageOverride || pageByView[viewRef.current], target }),
     }).catch((error: unknown) => console.error('Unable to record anonymous store conversion event', error))
+    const pixelEvents = {
+      'view-content': 'ViewContent',
+      'add-to-cart': 'AddToCart',
+      'begin-checkout': 'InitiateCheckout',
+      purchase: 'Purchase',
+      'whatsapp-contact': 'Contact',
+    } as const
+    if (META_PIXEL_ID && marketingTrackingConsent === 'granted' && window.fbq) {
+      window.fbq('track', pixelEvents[event])
+    }
+  }
+
+  async function openGuestOrderTracking() {
+    if (!guestOrderAccess) return
+    setGuestTrackingOpen(true)
+    setGuestTrackingBusy(true)
+    setGuestTrackingError('')
+    setGuestOrderStatus(null)
+    try {
+      const status = await api('/api/orders/track', {
+        method: 'POST',
+        body: JSON.stringify(guestOrderAccess),
+      })
+      setGuestOrderStatus(status)
+    } catch (error) {
+      setGuestTrackingError(error instanceof Error ? error.message : 'تعذر تحميل حالة الطلب')
+    } finally {
+      setGuestTrackingBusy(false)
+    }
+  }
+
+  async function submitProductReview(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!selectedProduct || !reviewOrderId || reviewSubmitting) return
+    setReviewSubmitting(true)
+    try {
+      await api('/api/reviews', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId: selectedProduct.id,
+          orderId: reviewOrderId,
+          rating: reviewRating,
+          comment: reviewComment,
+        }),
+      })
+      const [summary, eligibility] = await Promise.all([
+        api(`/api/reviews/product/${encodeURIComponent(selectedProduct.id)}`),
+        api(`/api/reviews/eligible/${encodeURIComponent(selectedProduct.id)}`),
+      ])
+      setProductReviewSummary(summary)
+      setReviewOrderId(eligibility.orderId || '')
+      setReviewComment('')
+      setReviewRating(5)
+      notify(language === 'ar' ? 'شكرًا على تقييمك. تم نشر تقييم موثّق.' : 'Thanks for your verified review.')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'تعذر حفظ التقييم')
+    } finally {
+      setReviewSubmitting(false)
+    }
   }
 
   function beginCheckout() {
@@ -1436,9 +1592,15 @@ export default function App() {
         body: JSON.stringify({
           customerName: form.get('name'), phone: form.get('phone'), address: form.get('address'), city: form.get('city'),
           customerEmail: form.get('email'), paymentMethod,
+          whatsappMarketingOptIn: form.get('whatsappMarketingOptIn') === 'on',
           notes: form.get('notes'), items: cart.map((item) => ({ id: item.product.id, quantity: item.quantity })),
         }),
       })
+      if (order.trackingToken) {
+        const access = { orderId: order.id, trackingToken: order.trackingToken }
+        sessionStorage.setItem('al-azhar-guest-order', JSON.stringify(access))
+        setGuestOrderAccess(access)
+      }
       if (order.checkoutUrl) {
         window.location.assign(order.checkoutUrl)
         return
@@ -1659,6 +1821,7 @@ export default function App() {
       oldPrice: form.get('oldPrice') ? Number(form.get('oldPrice')) : null,
       stock: Number(form.get('stock')), sku: form.get('sku'), barcode: form.get('barcode'), brand: form.get('brand'),
       unit: form.get('unit'), imageUrl: form.get('imageUrl'), featured: form.get('featured') === 'on',
+      isBundle: form.get('isBundle') === 'on',
       isActive: form.get('isActive') === 'on',
     }
     try {
@@ -1867,6 +2030,7 @@ export default function App() {
           )}
           {user?.role === 'ADMIN' && <button className="nav-button" onClick={openAdmin}>{tx("لوحة الأدمن")}</button>}
           <button className="cart-button" onClick={() => { setView('cart'); setMobileMenuOpen(false) }}>{copy.cart} <b>{cart.reduce((sum, item) => sum + item.quantity, 0)}</b></button>
+          {guestOrderAccess && <button className="nav-button guest-track-link" onClick={openGuestOrderTracking}>{language === 'ar' ? 'متابعة الطلب' : 'Track order'}</button>}
           <button className="mobile-menu-toggle" type="button" aria-label={mobileMenuOpen ? (language === 'ar' ? 'إغلاق القائمة' : 'Close menu') : (language === 'ar' ? 'فتح القائمة' : 'Open menu')} aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen((open) => !open)}>
             <span></span><span></span><span></span>
           </button>
@@ -1881,6 +2045,7 @@ export default function App() {
                 : <button onClick={() => { setAuthMode('login'); setMobileMenuOpen(false) }}>{copy.login}</button>}
               {user?.role === 'ADMIN' && <button onClick={openAdmin}>{language === 'ar' ? 'لوحة الأدمن' : 'Admin dashboard'}</button>}
               <button onClick={() => { setView('cart'); setMobileMenuOpen(false) }}>{copy.cart} ({cart.reduce((sum, item) => sum + item.quantity, 0)})</button>
+              {guestOrderAccess && <button onClick={() => { setMobileMenuOpen(false); void openGuestOrderTracking() }}>{language === 'ar' ? 'متابعة آخر طلب كضيف' : 'Track your guest order'}</button>}
               <div className="mobile-menu-controls">
                 <button onClick={() => { setTheme(theme === 'light' ? 'dark' : 'light'); setMobileMenuOpen(false) }}>{theme === 'light' ? `☾ ${tx('المظهر الداكن')}` : `☀ ${tx('المظهر الفاتح')}`}</button>
                 <button onClick={() => { setLanguage(language === 'ar' ? 'en' : 'ar'); setMobileMenuOpen(false) }}>{language === 'ar' ? 'English' : 'العربية'}</button>
@@ -2075,6 +2240,7 @@ export default function App() {
                   {filtered.map((product) => (
                     <article className="product-card" key={product.id} data-design-item={`product-${product.id}`}>
                       {product.is_featured === 1 && <span className="badge">{tx("الأكثر طلباً")}</span>}
+                          {product.is_bundle === 1 && <span className="bundle-badge">{language === 'ar' ? 'باقة' : 'Bundle'}</span>}
                       <button type="button" className="product-image-link" onClick={() => openProduct(product)} aria-label={language === 'ar' ? `عرض تفاصيل ${tx(product.name)}` : `View ${tx(product.name)} details`}>
                         <ProductArt product={product} language={language} />
                       </button>
@@ -2115,14 +2281,6 @@ export default function App() {
               </section>
               <aside className="summary">
                 <h2>{tx("ملخص الطلب")}</h2><dl><div><dt>{tx("المجموع الفرعي")}</dt><dd>{money(subtotal, language)}</dd></div><div><dt>{tx("التوصيل")}</dt><dd>{shipping ? money(shipping, language) : tx('مجاني')}</dd></div><div className="total"><dt>{tx("الإجمالي")}</dt><dd>{money(subtotal + shipping, language)}</dd></div></dl>
-                {freeShippingThreshold > 0 && (subtotal >= freeShippingThreshold
-                  ? <p className="shipping-progress success">{language === 'ar' ? 'رائع! حصلت على توصيل مجاني.' : 'Great! You unlocked free delivery.'}</p>
-                  : <div className="shipping-progress">
-                      <p>{language === 'ar' ? `أضف ${money(freeShippingThreshold - subtotal, language)} لتحصل على توصيل مجاني.` : `Add ${money(freeShippingThreshold - subtotal, language)} for free delivery.`}</p>
-                      <div role="progressbar" aria-label={language === 'ar' ? 'التقدم نحو التوصيل المجاني' : 'Progress toward free delivery'} aria-valuemin={0} aria-valuemax={freeShippingThreshold} aria-valuenow={Math.min(subtotal, freeShippingThreshold)}>
-                        <span style={{ width: `${Math.min(100, Math.round((subtotal / freeShippingThreshold) * 100))}%` }} />
-                      </div>
-                    </div>)}
                 <button onClick={beginCheckout}>{language === 'ar' ? 'إتمام الطلب' : 'Proceed to checkout'}</button>
               </aside>
             </div>
@@ -2139,7 +2297,7 @@ export default function App() {
             <section>
               <div className="checkout-assurance">
                 <span aria-hidden="true">✓</span>
-                <p>{language === 'ar' ? 'اطلب كزائر بدون إنشاء حساب. الدفع عند الاستلام متاح، وتظهر رسوم التوصيل والإجمالي قبل التأكيد.' : 'Check out as a guest without an account. Cash on delivery is available, and delivery fees and total are shown before confirmation.'}</p>
+                <p>{language === 'ar' ? 'اطلب كزائر بدون إنشاء حساب. الدفع عند الاستلام متاح، وبياناتك تُستخدم لإتمام الطلب فقط.' : 'Check out as a guest without an account. Cash on delivery is available, and your details are used only to process the order.'}</p>
               </div>
               <h2>{tx("معلوماتك")}</h2>
               <div className="form-grid">
@@ -2149,13 +2307,16 @@ export default function App() {
                 <label>{tx("المحافظة")}<select name="city" required><option value="">{tx("اختر المحافظة")}</option><option>{tx("القليوبية")}</option><option>{tx("القاهرة")}</option><option>{tx("الجيزة")}</option><option>{tx("محافظة أخرى")}</option></select></label>
                 <label className="wide">{tx("العنوان بالتفصيل")}<textarea name="address" autoComplete="street-address" required rows={3} /></label>
                 <label className="wide">{tx("ملاحظات للطلب")}<textarea name="notes" rows={2} /></label>
+                <label className="wide marketing-consent">
+                  <input type="checkbox" name="whatsappMarketingOptIn" />
+                  <span>{language === 'ar' ? 'أوافق اختياريًا على استقبال عروض وتحديثات تسويقية من المتجر عبر واتساب. يمكنك إتمام الطلب دون هذه الموافقة.' : 'I optionally agree to receive store offers and marketing updates on WhatsApp. You can place your order without agreeing.'}</span>
+                </label>
               </div>
             </section>
             <aside className="summary">
               <h2>{tx("طلبك")}</h2>
               {cart.map((item) => <div className="mini-line" key={item.product.id}><span>{tx(item.product.name)} × {item.quantity}</span><b>{item.product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(item.product.price * item.quantity, language)}</b></div>)}
               <dl><div><dt>{tx("المجموع الفرعي")}</dt><dd>{money(subtotal, language)}</dd></div><div><dt>{tx("التوصيل")}</dt><dd>{shipping ? money(shipping, language) : tx('مجاني')}</dd></div><div className="total"><dt>{tx("الإجمالي")}</dt><dd>{money(subtotal + shipping, language)}</dd></div></dl>
-              {freeShippingThreshold > 0 && subtotal < freeShippingThreshold && <p className="shipping-progress">{language === 'ar' ? `باقي ${money(freeShippingThreshold - subtotal, language)} للتوصيل المجاني.` : `Add ${money(freeShippingThreshold - subtotal, language)} for free delivery.`}</p>}
               <fieldset className="payment-method-options">
                 <legend>{tx("طريقة الدفع")}</legend>
                 <label><input type="radio" name="payment-method" value="COD" checked={paymentMethod === 'COD'} onChange={() => setPaymentMethod('COD')} />{tx(" الدفع عند الاستلام")}</label>
@@ -2200,6 +2361,12 @@ export default function App() {
             <div className="product-detail-info">
               <small>{tx(selectedProduct.category_name)}</small>
               <h1>{tx(selectedProduct.name)}</h1>
+              {selectedProduct.is_bundle === 1 && <span className="bundle-badge">{language === 'ar' ? 'باقة منتجات' : 'Product bundle'}</span>}
+              {productReviewSummary.count > 0 && <div className="product-rating-summary" aria-label={`${productReviewSummary.average.toFixed(1)} / 5`}>
+                <span aria-hidden="true">{'★'.repeat(Math.round(productReviewSummary.average))}{'☆'.repeat(5 - Math.round(productReviewSummary.average))}</span>
+                <b>{productReviewSummary.average.toFixed(1)}</b>
+                <small>({productReviewSummary.count} {language === 'ar' ? 'تقييم موثّق' : 'verified reviews'})</small>
+              </div>}
               {selectedProduct.brand && <p><b>{language === 'ar' ? 'الناشر / الماركة:' : 'Brand:'}</b> {tx(selectedProduct.brand)}</p>}
               {selectedProduct.sku && <p><b>SKU:</b> {selectedProduct.sku}</p>}
               {selectedProduct.barcode && <p><b>{language === 'ar' ? 'الباركود:' : 'Barcode:'}</b> {selectedProduct.barcode}</p>}
@@ -2211,11 +2378,41 @@ export default function App() {
                 : <button className="detail-cart" disabled={selectedProduct.stock < 1} onClick={() => addToCart(selectedProduct)}>{language === 'ar' ? 'أضف للسلة' : 'Add to cart'}</button>}
               <div className="product-trust-points">
                 <span><b aria-hidden="true">✓</b>{language === 'ar' ? 'الدفع عند الاستلام متاح' : 'Cash on delivery available'}</span>
-                <span><b aria-hidden="true">✓</b>{language === 'ar' ? 'رسوم التوصيل تظهر قبل تأكيد الطلب' : 'Delivery fees shown before confirmation'}</span>
-                <a href={productInquiryUrl(selectedProduct)} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{language === 'ar' ? 'اسألنا عن المنتج والتوصيل على واتساب' : 'Ask about this product and delivery on WhatsApp'} ↗</a>
+                <a href={productInquiryUrl(selectedProduct)} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{language === 'ar' ? 'اسألنا عن المنتج على واتساب' : 'Ask about this product on WhatsApp'} ↗</a>
               </div>
             </div>
           </div>
+          <section className="product-reviews" aria-labelledby="product-reviews-title">
+            <div className="product-reviews-heading">
+              <div><span className="section-eyebrow">{language === 'ar' ? 'تجارب العملاء' : 'Customer feedback'}</span><h2 id="product-reviews-title">{language === 'ar' ? 'تقييمات موثّقة' : 'Verified reviews'}</h2></div>
+              <strong>{productReviewSummary.count > 0 ? `${productReviewSummary.average.toFixed(1)} / 5 · ${productReviewSummary.count}` : (language === 'ar' ? 'لا توجد تقييمات بعد' : 'No reviews yet')}</strong>
+            </div>
+            {productReviewSummary.reviews.length > 0 && <div className="product-review-list">
+              {productReviewSummary.reviews.map((review) => (
+                <article key={review.id}>
+                  <div><b>{review.customer_label}</b><span aria-label={`${review.rating} / 5`}>{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</span></div>
+                  {review.comment && <p>{review.comment}</p>}
+                  <small>{new Date(review.created_at).toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-EG')}</small>
+                </article>
+              ))}
+            </div>}
+            {user && reviewOrderId
+              ? <form className="product-review-form" onSubmit={submitProductReview}>
+                  <h3>{language === 'ar' ? 'قيّم المنتج بعد استلامه' : 'Review this product after delivery'}</h3>
+                  <label>{language === 'ar' ? 'تقييمك' : 'Your rating'}
+                    <select value={reviewRating} onChange={(event) => setReviewRating(Number(event.target.value))}>
+                      {[5, 4, 3, 2, 1].map((rating) => <option value={rating} key={rating}>{rating} / 5</option>)}
+                    </select>
+                  </label>
+                  <label>{language === 'ar' ? 'تعليق (اختياري)' : 'Comment (optional)'}
+                    <textarea value={reviewComment} maxLength={600} rows={3} onChange={(event) => setReviewComment(event.target.value)} />
+                  </label>
+                  <button type="submit" disabled={reviewSubmitting}>{reviewSubmitting ? (language === 'ar' ? 'جارٍ الإرسال…' : 'Submitting…') : (language === 'ar' ? 'إرسال التقييم' : 'Submit review')}</button>
+                </form>
+              : <p className="product-review-note">{user
+                  ? (language === 'ar' ? 'يمكنك تقييم هذا المنتج بعد استلامه من طلب مؤكد.' : 'You can review this product after its order is marked delivered.')
+                  : (language === 'ar' ? 'التقييم متاح للعملاء بعد تسجيل الدخول واستلام المنتج.' : 'Reviews are available to signed-in customers after delivery.')}</p>}
+          </section>
         </main>
       )}
 
@@ -2499,6 +2696,7 @@ export default function App() {
                       {order.payment_method === 'PAYMOB' && <small className={`payment-admin-status payment-${String(order.payment_status).toLowerCase()}`}>{tx(({
                         PENDING:'بانتظار الدفع', PAID:'تم الدفع', FAILED:'فشل الدفع', EXPIRED:'انتهت مهلة الدفع', REVIEW:'مراجعة مطلوبة',
                       } as Record<string,string>)[order.payment_status] || order.payment_status)}</small>}
+                      {order.whatsapp_marketing_opt_in === 1 && <small className="marketing-opt-in-status">{language === 'ar' ? 'وافق على العروض عبر واتساب' : 'Opted in to WhatsApp offers'}</small>}
                     </div>
                     <select value={order.status} onChange={(event) => updateOrderStatus(order.id,event.target.value)}>
                       <option value="PENDING">{tx("قيد الانتظار")}</option><option value="CONFIRMED">{tx("مؤكد")}</option><option value="SHIPPED">{tx("تم الشحن")}</option><option value="DELIVERED">{tx("تم التسليم")}</option><option value="CANCELLED">{tx("ملغي")}</option>
@@ -2542,6 +2740,7 @@ export default function App() {
                   )}
                   <label className="wide">{tx("الوصف")}<textarea name="description" rows={4} /></label>
                   <label className="check-label"><input name="featured" type="checkbox" />{tx(" منتج مميز")}</label>
+                  <label className="check-label"><input name="isBundle" type="checkbox" />{language === 'ar' ? 'باقة منتجات (بمخزون مستقل)' : 'Product bundle (independent stock)'}</label>
                   <label className="check-label"><input name="isActive" type="checkbox" defaultChecked />{tx(" ظاهر للمتجر")}</label>
                   <label className="wide">{tx("رفع صورة")}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => uploadImage(event,'product')} /></label>
                 </div>
@@ -2559,8 +2758,10 @@ export default function App() {
                       const set = (name: string, value: any) => { const input = form.elements.namedItem(name) as HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement|null; if (input) input.value = value == null ? '' : String(value) }
                       set('id',product.id); set('name',product.name); set('categoryId',product.category_id); set('description',product.description); set('price',product.price_on_request === 1 ? '' : product.price); set('oldPrice',product.old_price); set('stock',product.stock); set('unit',product.unit); set('brand',product.brand); set('sku',product.sku); set('barcode',product.barcode); set('imageUrl',product.image_url)
                       const featured = form.elements.namedItem('featured') as HTMLInputElement|null
+                      const bundle = form.elements.namedItem('isBundle') as HTMLInputElement|null
                       const active = form.elements.namedItem('isActive') as HTMLInputElement|null
                       if (featured) featured.checked = product.is_featured === 1
+                      if (bundle) bundle.checked = product.is_bundle === 1
                       if (active) active.checked = product.is_active === 1
                     }}>{tx("تعديل")}</button>
                     <button className="danger" onClick={() => deleteProduct(product.id)}>{tx("إلغاء العرض")}</button>
@@ -2947,8 +3148,63 @@ export default function App() {
         <div className="footer-bottom">
           <span>© {new Date().getFullYear()} {tx(storeSettings.store_name || 'سنتــــر الأزهر')}. {language === 'ar' ? 'جميع الحقوق محفوظة.' : 'All rights reserved.'}</span>
           <span>{contentText(language, storeSettings, 'footer_text', 'الزي الأزهري • الكتب • الهدايا • مستلزمات العبادة')}</span>
+          {META_PIXEL_ID && <button className="privacy-settings-button" onClick={() => setPrivacySettingsOpen(true)}>{language === 'ar' ? 'إعدادات الخصوصية' : 'Privacy settings'}</button>}
         </div>
       </footer>
+      {META_PIXEL_ID && marketingTrackingConsent === 'unset' && (
+        <aside className="privacy-consent-banner" aria-label={language === 'ar' ? 'موافقة ملفات التسويق' : 'Marketing cookie consent'}>
+          <div><b>{language === 'ar' ? 'اختيارات الخصوصية' : 'Your privacy choices'}</b><p>{language === 'ar' ? 'لن يتم تحميل أدوات قياس Meta إلا بعد موافقتك. يمكنك الرفض أو تغيير اختيارك لاحقًا من إعدادات الخصوصية.' : 'Meta measurement tools load only if you agree. You can decline or change your choice later in Privacy settings.'}</p></div>
+          <div className="privacy-consent-actions">
+            <button onClick={() => saveTrackingConsent('granted')}>{language === 'ar' ? 'موافقة' : 'Accept'}</button>
+            <button className="secondary" onClick={() => saveTrackingConsent('denied')}>{language === 'ar' ? 'رفض' : 'Decline'}</button>
+            <button className="privacy-settings-link" onClick={() => setPrivacySettingsOpen(true)}>{language === 'ar' ? 'التفاصيل' : 'Details'}</button>
+          </div>
+        </aside>
+      )}
+      {privacySettingsOpen && META_PIXEL_ID && (
+        <div className="privacy-consent-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setPrivacySettingsOpen(false)
+        }}>
+          <section className="privacy-consent-dialog" role="dialog" aria-modal="true" aria-labelledby="privacy-consent-title">
+            <button className="privacy-consent-close" onClick={() => setPrivacySettingsOpen(false)} aria-label={language === 'ar' ? 'إغلاق' : 'Close'}>×</button>
+            <h2 id="privacy-consent-title">{language === 'ar' ? 'اختيارات قياس الزيارات' : 'Visit measurement choices'}</h2>
+            <p>{language === 'ar' ? 'اختياري تمامًا. عند الموافقة يتم تحميل Meta Pixel لقياس أداء الإعلانات. الرفض لا يؤثر على تصفحك أو إتمام الطلب.' : 'This is entirely optional. If you agree, Meta Pixel loads to measure ad performance. Declining does not affect browsing or checkout.'}</p>
+            <div className="privacy-consent-actions">
+              <button onClick={() => saveTrackingConsent('granted')}>{language === 'ar' ? 'موافقة على القياس' : 'Allow measurement'}</button>
+              <button className="secondary" onClick={() => saveTrackingConsent('denied')}>{language === 'ar' ? 'رفض القياس' : 'Decline measurement'}</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {guestTrackingOpen && (
+        <div className="guest-tracking-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setGuestTrackingOpen(false)
+        }}>
+          <section className="guest-tracking-dialog" role="dialog" aria-modal="true" aria-labelledby="guest-tracking-title">
+            <button className="guest-tracking-close" onClick={() => setGuestTrackingOpen(false)} aria-label={language === 'ar' ? 'إغلاق' : 'Close'}>×</button>
+            <h2 id="guest-tracking-title">{language === 'ar' ? 'متابعة طلبك كضيف' : 'Track your guest order'}</h2>
+            {guestTrackingBusy
+              ? <p>{language === 'ar' ? 'جارٍ تحميل حالة الطلب…' : 'Loading order status…'}</p>
+              : guestTrackingError
+                ? <p className="guest-tracking-error">{guestTrackingError}</p>
+                : guestOrderStatus && <div className="guest-tracking-details">
+                    <p><b>{language === 'ar' ? 'رقم الطلب' : 'Order'}:</b> {guestOrderStatus.id}</p>
+                    <p><b>{language === 'ar' ? 'الحالة' : 'Status'}:</b> {tx(({
+                      PENDING: 'قيد الانتظار', CONFIRMED: 'مؤكد', SHIPPED: 'تم الشحن',
+                      DELIVERED: 'تم التسليم', CANCELLED: 'ملغي',
+                    } as Record<string,string>)[guestOrderStatus.status] || guestOrderStatus.status)}</p>
+                    <p><b>{language === 'ar' ? 'الدفع' : 'Payment'}:</b> {tx(({
+                      NOT_REQUIRED: 'الدفع عند الاستلام', PENDING: 'بانتظار الدفع', PAID: 'تم الدفع',
+                      FAILED: 'فشل الدفع', EXPIRED: 'انتهت مهلة الدفع', REVIEW: 'مراجعة مطلوبة',
+                    } as Record<string,string>)[guestOrderStatus.payment_status] || guestOrderStatus.payment_status)}</p>
+                    <ul>{guestOrderStatus.items.map((item, index) => <li key={`${item.product_name}-${index}`}>{tx(item.product_name)} × {item.quantity}</li>)}</ul>
+                    <b>{language === 'ar' ? 'الإجمالي' : 'Total'}: {money(guestOrderStatus.total, language)}</b>
+                    <small>{language === 'ar' ? 'تُعرض حالة الطلب والمنتجات فقط، دون عنوانك أو رقم هاتفك.' : 'Only order status and items are shown here, not your address or phone number.'}</small>
+                  </div>}
+            <button className="guest-tracking-refresh" onClick={() => void openGuestOrderTracking()} disabled={guestTrackingBusy}>{language === 'ar' ? 'تحديث الحالة' : 'Refresh status'}</button>
+          </section>
+        </div>
+      )}
       {designEditorOpen && (
         <aside className="page-designer" aria-label={language === 'ar' ? 'محرر تصميم الصفحات' : 'Page design editor'}>
           <div className="page-designer-heading">

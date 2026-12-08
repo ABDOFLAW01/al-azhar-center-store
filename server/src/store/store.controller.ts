@@ -1,6 +1,6 @@
 import { BadRequestException, Controller, Delete, Get, Param, Patch, Post, Req, Body, ForbiddenException, Inject, NotFoundException, StreamableFile, Query, UnauthorizedException } from '@nestjs/common'
 import type { Request } from 'express'
-import { randomUUID, createHash } from 'node:crypto'
+import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { readdirSync, existsSync, readFileSync } from 'node:fs'
 import { resolve, extname } from 'node:path'
 import { DatabaseService } from '../database/database.service.js'
@@ -409,6 +409,68 @@ export class StoreController {
     return product
   }
 
+  @Get('reviews/product/:id')
+  async productReviews(@Param('id') id: string) {
+    const product = await this.database.db.prepare('SELECT id FROM products WHERE id=? AND is_active=1').get(id)
+    if (!product) throw new NotFoundException('المنتج غير موجود')
+    const summary = await this.database.db.prepare(`
+      SELECT COUNT(*) AS count,COALESCE(AVG(rating),0) AS average
+      FROM product_reviews WHERE product_id=?
+    `).get(id) as { count: number | string; average: number | string }
+    const reviews = await this.database.db.prepare(`
+      SELECT r.id,SUBSTR(u.name,1,1) || '•••' AS customer_label,r.rating,r.comment,r.created_at
+      FROM product_reviews r JOIN users u ON u.id=r.user_id
+      WHERE r.product_id=? ORDER BY r.created_at DESC LIMIT 100
+    `).all(id)
+    return { count: Number(summary.count), average: Number(summary.average), reviews }
+  }
+
+  @Get('reviews/eligible/:productId')
+  async reviewEligibility(@Req() req: Request, @Param('productId') productId: string) {
+    const user = await this.user(req)
+    if (!user) return { orderId: null }
+    const eligible = await this.database.db.prepare(`
+      SELECT o.id AS order_id FROM orders o
+      JOIN order_items i ON i.order_id=o.id
+      WHERE o.user_id=? AND o.status='DELIVERED' AND i.product_id=?
+        AND NOT EXISTS (
+          SELECT 1 FROM product_reviews r
+          WHERE r.order_id=o.id AND r.product_id=i.product_id AND r.user_id=o.user_id
+        )
+      ORDER BY o.created_at DESC LIMIT 1
+    `).get(user.id, productId) as { order_id: string } | undefined
+    return { orderId: eligible?.order_id ?? null }
+  }
+
+  @Post('reviews')
+  async createReview(@Req() req: Request, @Body() body: { productId?: unknown; orderId?: unknown; rating?: unknown; comment?: unknown }) {
+    const user = await this.user(req)
+    if (!user) throw new UnauthorizedException('سجل الدخول لتقييم المنتج بعد استلامه')
+    const productId = typeof body.productId === 'string' ? body.productId.trim() : ''
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
+    const rating = Number(body.rating)
+    const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
+    if (!productId || !orderId || !Number.isInteger(rating) || rating < 1 || rating > 5 || comment.length > 600) {
+      throw new BadRequestException('بيانات التقييم غير صحيحة')
+    }
+    const eligible = await this.database.db.prepare(`
+      SELECT 1 FROM orders o JOIN order_items i ON i.order_id=o.id
+      WHERE o.id=? AND o.user_id=? AND o.status='DELIVERED' AND i.product_id=?
+    `).get(orderId, user.id, productId)
+    if (!eligible) throw new ForbiddenException('يمكن تقييم المنتج بعد استلام طلبك فقط')
+    const existing = await this.database.db.prepare(`
+      SELECT id FROM product_reviews WHERE order_id=? AND product_id=? AND user_id=?
+    `).get(orderId, productId, user.id)
+    if (existing) throw new BadRequestException('سبق أن قيّمت هذا المنتج في هذا الطلب')
+    const id = randomUUID()
+    const createdAt = new Date().toISOString()
+    await this.database.db.prepare(`
+      INSERT INTO product_reviews (id,product_id,user_id,order_id,rating,comment,created_at)
+      VALUES (?,?,?,?,?,?,?)
+    `).run(id, productId, user.id, orderId, rating, comment, createdAt)
+    return { id, rating, comment, created_at: createdAt, verified: true }
+  }
+
   @Post('orders')
   async createOrder(@Req() req: Request, @Body() body: {
     items?: Array<{ id: string; quantity: number }>
@@ -419,6 +481,7 @@ export class StoreController {
     city: string
     notes?: string
     paymentMethod?: string
+    whatsappMarketingOptIn?: boolean
   }) {
     const items = Array.isArray(body.items) ? body.items : []
     if (items.length === 0) throw new BadRequestException('السلة فارغة')
@@ -428,6 +491,9 @@ export class StoreController {
     const paymentMethod = body.paymentMethod ?? 'COD'
     if (paymentMethod !== 'COD' && paymentMethod !== 'PAYMOB') {
       throw new BadRequestException('طريقة الدفع غير مدعومة')
+    }
+    if (body.whatsappMarketingOptIn != null && typeof body.whatsappMarketingOptIn !== 'boolean') {
+      throw new BadRequestException('موافقة رسائل واتساب غير صحيحة')
     }
     const customerEmail = String(body.customerEmail ?? '').trim()
     if (paymentMethod === 'PAYMOB' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
@@ -461,9 +527,10 @@ export class StoreController {
     if (paymentMethod === 'PAYMOB' && total < 1) {
       throw new BadRequestException('يجب أن يكون إجمالي الطلب أكبر من صفر لإتمام الدفع الإلكتروني')
     }
-    const orderId = randomUUID()
-    const now = new Date().toISOString()
     const user = await this.user(req)
+    const orderId = randomUUID()
+    const trackingToken = user ? null : randomBytes(32).toString('hex')
+    const now = new Date().toISOString()
     const checkout = paymentMethod === 'PAYMOB'
       ? await this.payments.createPaymobCheckout({
           orderId,
@@ -488,14 +555,19 @@ export class StoreController {
       await this.database.db.prepare(`
         INSERT INTO orders (
           id,user_id,customer_name,customer_email,phone,address,city,notes,subtotal,shipping,total,
-          status,payment_method,payment_status,payment_reference,payment_expires_at,created_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?)
+          status,payment_method,payment_status,payment_reference,payment_expires_at,whatsapp_marketing_opt_in,created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,'PENDING',?,?,?,?,?,?)
       `).run(
         orderId,user?.id ?? null,body.customerName.trim(),customerEmail,body.phone.trim(),body.address.trim(),
         body.city.trim(),String(body.notes ?? '').trim(),subtotal,shipping,total,paymentMethod,
         checkout ? 'PENDING' : 'NOT_REQUIRED',checkout?.paymentReference ?? '',
-        checkout?.paymentExpiresAt ?? '',now,
+        checkout?.paymentExpiresAt ?? '',body.whatsappMarketingOptIn ? 1 : 0,now,
       )
+      if (trackingToken) {
+        await this.database.db.prepare(`
+          INSERT INTO guest_order_tracking (order_id,token_hash,created_at) VALUES (?,?,?)
+        `).run(orderId, createHash('sha256').update(trackingToken).digest('hex'), now)
+      }
       for (const item of resolvedItems) {
         await this.database.db.prepare(`
           INSERT INTO order_items (id,order_id,product_id,product_name,quantity,unit_price)
@@ -507,7 +579,31 @@ export class StoreController {
         if (updated.changes === 0) throw new BadRequestException(`لم تعد كمية ${item.name} متاحة بالكامل`)
       }
     })
-    return { ...(await this.orderDetails(orderId)), ...(checkout ? { checkoutUrl: checkout.checkoutUrl } : {}) }
+    return {
+      ...(await this.orderDetails(orderId)),
+      ...(trackingToken ? { trackingToken } : {}),
+      ...(checkout ? { checkoutUrl: checkout.checkoutUrl } : {}),
+    }
+  }
+
+  @Post('orders/track')
+  async trackGuestOrder(@Body() body: { orderId?: unknown; trackingToken?: unknown }) {
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
+    const trackingToken = typeof body.trackingToken === 'string' ? body.trackingToken.trim() : ''
+    if (!orderId || !trackingToken) throw new NotFoundException('الطلب غير موجود')
+    const tokenHash = createHash('sha256').update(trackingToken).digest('hex')
+    const order = await this.database.db.prepare(`
+      SELECT o.id,o.status,o.total,o.payment_status,o.created_at
+      FROM orders o JOIN guest_order_tracking t ON t.order_id=o.id
+      WHERE o.id=? AND t.token_hash=?
+    `).get(orderId, tokenHash) as {
+      id: string; status: string; total: number; payment_status: string; created_at: string
+    } | undefined
+    if (!order) throw new NotFoundException('الطلب غير موجود')
+    const items = await this.database.db.prepare(`
+      SELECT product_name,quantity FROM order_items WHERE order_id=? ORDER BY product_name
+    `).all(order.id)
+    return { ...order, items }
   }
 
   @Get('orders/mine')
@@ -813,15 +909,16 @@ export class StoreController {
     if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
     if (!body.name || !body.categoryId) throw new BadRequestException('بيانات المنتج غير مكتملة')
     if (body.priceOnRequest != null && typeof body.priceOnRequest !== 'boolean') throw new BadRequestException('حالة السعر غير صحيحة')
+    if (body.isBundle != null && typeof body.isBundle !== 'boolean') throw new BadRequestException('حالة الباقة غير صحيحة')
     const hasPrice = body.price != null && String(body.price).trim() !== ''
     const price = hasPrice ? Number(body.price) : 0
     if (hasPrice && (!Number.isFinite(price) || price < 0)) throw new BadRequestException('السعر يجب أن يكون رقمًا غير سالب')
     const priceOnRequest = body.priceOnRequest === true || !hasPrice ? 1 : 0
     const id = randomUUID()
     await this.database.db.prepare(`
-      INSERT INTO products (id,category_id,name,description,price,price_on_request,old_price,stock,image_url,is_featured,is_active,sku,barcode,brand,unit,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    `).run(id,body.categoryId,body.name.trim(),String(body.description ?? '').trim(),priceOnRequest ? 0 : price,priceOnRequest,body.oldPrice ? Number(body.oldPrice) : null,Number(body.stock ?? 0),String(body.imageUrl ?? ''),body.featured ? 1 : 0,body.isActive == null ? 1 : (body.isActive ? 1 : 0),String(body.sku ?? '').trim(),String(body.barcode ?? '').trim(),String(body.brand ?? '').trim(),String(body.unit ?? 'قطعة').trim(),new Date().toISOString())
+      INSERT INTO products (id,category_id,name,description,price,price_on_request,old_price,stock,image_url,is_featured,is_bundle,is_active,sku,barcode,brand,unit,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(id,body.categoryId,body.name.trim(),String(body.description ?? '').trim(),priceOnRequest ? 0 : price,priceOnRequest,body.oldPrice ? Number(body.oldPrice) : null,Number(body.stock ?? 0),String(body.imageUrl ?? ''),body.featured ? 1 : 0,body.isBundle ? 1 : 0,body.isActive == null ? 1 : (body.isActive ? 1 : 0),String(body.sku ?? '').trim(),String(body.barcode ?? '').trim(),String(body.brand ?? '').trim(),String(body.unit ?? 'قطعة').trim(),new Date().toISOString())
     return this.database.db.prepare('SELECT * FROM products WHERE id=?').get(id)
   }
 
@@ -829,6 +926,7 @@ export class StoreController {
   async updateProduct(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
     if ((await this.user(req))?.role !== 'ADMIN') throw new ForbiddenException('صلاحيات الأدمن مطلوبه')
     if (body.priceOnRequest != null && typeof body.priceOnRequest !== 'boolean') throw new BadRequestException('حالة السعر غير صحيحة')
+    if (body.isBundle != null && typeof body.isBundle !== 'boolean') throw new BadRequestException('حالة الباقة غير صحيحة')
     const price = body.price == null ? null : Number(body.price)
     if (price != null && (!Number.isFinite(price) || price < 0)) throw new BadRequestException('السعر يجب أن يكون رقمًا غير سالب')
     if (body.priceOnRequest === false && price == null) throw new BadRequestException('أدخل السعر أو اختر السعر عند الاستفسار')
@@ -837,11 +935,11 @@ export class StoreController {
       UPDATE products SET name=COALESCE(?,name), description=COALESCE(?,description),
       price=CASE WHEN ?=1 THEN 0 ELSE COALESCE(?,price) END,
       price_on_request=COALESCE(?,price_on_request), old_price=COALESCE(?,old_price), stock=COALESCE(?,stock),
-      image_url=COALESCE(?,image_url), is_featured=COALESCE(?,is_featured),
+      image_url=COALESCE(?,image_url), is_featured=COALESCE(?,is_featured), is_bundle=COALESCE(?,is_bundle),
       is_active=COALESCE(?,is_active), category_id=COALESCE(?,category_id),
       sku=COALESCE(?,sku), barcode=COALESCE(?,barcode), brand=COALESCE(?,brand), unit=COALESCE(?,unit)
       WHERE id=?
-    `).run(body.name?.trim(),body.description?.trim(),priceOnRequest,price,priceOnRequest,body.oldPrice == null ? null : Number(body.oldPrice),body.stock == null ? null : Number(body.stock),body.imageUrl,body.featured == null ? null : (body.featured ? 1 : 0),body.isActive == null ? null : (body.isActive ? 1 : 0),body.categoryId ?? null,body.sku?.trim(),body.barcode?.trim(),body.brand?.trim(),body.unit?.trim(),id)
+    `).run(body.name?.trim(),body.description?.trim(),priceOnRequest,price,priceOnRequest,body.oldPrice == null ? null : Number(body.oldPrice),body.stock == null ? null : Number(body.stock),body.imageUrl,body.featured == null ? null : (body.featured ? 1 : 0),body.isBundle == null ? null : (body.isBundle ? 1 : 0),body.isActive == null ? null : (body.isActive ? 1 : 0),body.categoryId ?? null,body.sku?.trim(),body.barcode?.trim(),body.brand?.trim(),body.unit?.trim(),id)
     return this.database.db.prepare('SELECT * FROM products WHERE id=?').get(id)
   }
 

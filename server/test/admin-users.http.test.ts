@@ -122,6 +122,19 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(priceOnRequestProduct.response.status, 201)
     assert.equal(priceOnRequestProduct.data.price, 0)
     assert.equal(priceOnRequestProduct.data.price_on_request, 1)
+    const bundleProduct = await request('/api/admin/products', 'POST', {
+      name: 'Test bundle',
+      categoryId,
+      price: 300,
+      stock: 5,
+      isBundle: true,
+    }, adminCookie)
+    assert.equal(bundleProduct.response.status, 201)
+    assert.equal(bundleProduct.data.is_bundle, 1)
+    const updatedBundle = await request(`/api/admin/products/${bundleProduct.data.id}`, 'PATCH', {
+      isBundle: false,
+    }, adminCookie)
+    assert.equal(updatedBundle.data.is_bundle, 0)
     const publicProducts = await request('/api/products')
     assert.equal(publicProducts.data.find((item: any) => item.id === priceOnRequestProduct.data.id).price_on_request, 1)
     const orderWithoutPrice = await request('/api/orders', 'POST', {
@@ -184,6 +197,7 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(order.response.status, 201)
     assert.equal(order.data.payment_method, 'COD')
     assert.equal(order.data.payment_status, 'NOT_REQUIRED')
+    assert.equal(order.data.whatsapp_marketing_opt_in, 0)
     const anonymousOrderLookup = await request(`/api/orders/${order.data.id}`)
     assert.equal(anonymousOrderLookup.response.status, 404)
     const otherCustomerOrderLookup = await request(`/api/orders/${order.data.id}`, 'GET', undefined, otherCustomerCookie)
@@ -195,11 +209,86 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(adminOrderLookup.response.status, 200)
     const ordersBeforeDelivery = await request('/api/admin/orders', 'GET', undefined, adminCookie)
     assert.ok(ordersBeforeDelivery.data.some((item: any) => item.id === order.data.id))
+    const preDeliveryOrder = await request('/api/orders', 'POST', {
+      customerName: 'Customer',
+      phone: '01000000000',
+      address: 'Test address',
+      city: 'Test city',
+      items: [{ id: additionalProducts[2].id, quantity: 1 }],
+    }, customerCookie)
+    assert.equal(preDeliveryOrder.response.status, 201)
+    const reviewBeforeDelivery = await request('/api/reviews', 'POST', {
+      productId: additionalProducts[2].id,
+      orderId: preDeliveryOrder.data.id,
+      rating: 5,
+      comment: 'Not delivered yet',
+    }, customerCookie)
+    assert.equal(reviewBeforeDelivery.response.status, 403)
     const deliveredOrder = await request(`/api/admin/orders/${order.data.id}/status`, 'PATCH', { status: 'DELIVERED' }, adminCookie)
     assert.equal(deliveredOrder.data.status, 'DELIVERED')
+    const eligibleReview = await request(`/api/reviews/eligible/${productId}`, 'GET', undefined, customerCookie)
+    assert.equal(eligibleReview.data.orderId, order.data.id)
+    const createdReview = await request('/api/reviews', 'POST', {
+      productId,
+      orderId: order.data.id,
+      rating: 5,
+      comment: 'Verified review',
+    }, customerCookie)
+    assert.equal(createdReview.response.status, 201)
+    assert.equal(createdReview.data.verified, true)
+    const duplicateReview = await request('/api/reviews', 'POST', {
+      productId,
+      orderId: order.data.id,
+      rating: 5,
+    }, customerCookie)
+    assert.equal(duplicateReview.response.status, 400)
+    const reviewSummary = await request(`/api/reviews/product/${productId}`)
+    assert.equal(reviewSummary.data.count, 1)
+    assert.equal(reviewSummary.data.average, 5)
+    assert.equal(reviewSummary.data.reviews[0].comment, 'Verified review')
+    const noMoreEligibleReview = await request(`/api/reviews/eligible/${productId}`, 'GET', undefined, customerCookie)
+    assert.equal(noMoreEligibleReview.data.orderId, null)
     const ordersAfterDelivery = await request('/api/admin/orders', 'GET', undefined, adminCookie)
     assert.ok(!ordersAfterDelivery.data.some((item: any) => item.id === order.data.id))
     assert.equal((database.db.prepare('SELECT status FROM orders WHERE id=?').get(order.data.id) as { status: string }).status, 'DELIVERED')
+
+    const guestOrder = await request('/api/orders', 'POST', {
+      customerName: 'Guest Customer',
+      phone: '01000000000',
+      address: 'Private guest address',
+      city: 'Test city',
+      whatsappMarketingOptIn: true,
+      items: [{ id: additionalProducts[0].id, quantity: 1 }],
+    })
+    assert.equal(guestOrder.response.status, 201)
+    assert.equal(typeof guestOrder.data.trackingToken, 'string')
+    assert.equal((database.db.prepare('SELECT whatsapp_marketing_opt_in FROM orders WHERE id=?').get(guestOrder.data.id) as { whatsapp_marketing_opt_in: number }).whatsapp_marketing_opt_in, 1)
+    const guestTrackingSecret = database.db.prepare('SELECT token_hash FROM guest_order_tracking WHERE order_id=?').get(guestOrder.data.id) as { token_hash: string }
+    assert.notEqual(guestTrackingSecret.token_hash, guestOrder.data.trackingToken)
+    const invalidGuestTracking = await request('/api/orders/track', 'POST', {
+      orderId: guestOrder.data.id,
+      trackingToken: 'invalid-token',
+    })
+    assert.equal(invalidGuestTracking.response.status, 404)
+    const validGuestTracking = await request('/api/orders/track', 'POST', {
+      orderId: guestOrder.data.id,
+      trackingToken: guestOrder.data.trackingToken,
+    })
+    assert.equal(validGuestTracking.response.status, 201)
+    assert.equal(validGuestTracking.data.status, 'PENDING')
+    assert.equal(validGuestTracking.data.items[0].quantity, 1)
+    assert.equal('address' in validGuestTracking.data, false)
+    assert.equal('phone' in validGuestTracking.data, false)
+    assert.equal('customer_name' in validGuestTracking.data, false)
+    const orderWithInvalidConsent = await request('/api/orders', 'POST', {
+      customerName: 'Guest Customer',
+      phone: '01000000000',
+      address: 'Test address',
+      city: 'Test city',
+      whatsappMarketingOptIn: 'yes',
+      items: [{ id: additionalProducts[1].id, quantity: 1 }],
+    })
+    assert.equal(orderWithInvalidConsent.response.status, 400)
 
     const paymobEnvironment = [
       'PAYMOB_API_KEY','PAYMOB_INTEGRATION_ID','PAYMOB_IFRAME_ID','PAYMOB_HMAC_SECRET',

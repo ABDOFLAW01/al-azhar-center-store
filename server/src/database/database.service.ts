@@ -83,6 +83,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
         image_url TEXT NOT NULL DEFAULT '',
         is_featured INTEGER NOT NULL DEFAULT 0 CHECK (is_featured IN (0,1)),
+        is_bundle INTEGER NOT NULL DEFAULT 0 CHECK (is_bundle IN (0,1)),
         is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
         created_at TEXT NOT NULL
       ) STRICT;
@@ -106,6 +107,13 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         payment_reference TEXT NOT NULL DEFAULT '',
         payment_transaction_id TEXT NOT NULL DEFAULT '',
         payment_expires_at TEXT NOT NULL DEFAULT '',
+        whatsapp_marketing_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (whatsapp_marketing_opt_in IN (0,1)),
+        created_at TEXT NOT NULL
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS guest_order_tracking (
+        order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL
       ) STRICT;
 
@@ -117,6 +125,18 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         quantity INTEGER NOT NULL CHECK (quantity > 0),
         unit_price INTEGER NOT NULL CHECK (unit_price >= 0)
       ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS product_reviews (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+        comment TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        UNIQUE (product_id,user_id,order_id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS product_reviews_product_created_idx ON product_reviews (product_id,created_at DESC);
 
       CREATE TABLE IF NOT EXISTS store_settings (
         key TEXT PRIMARY KEY,
@@ -185,12 +205,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (!existingColumns.has('brand')) await db.exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''")
     if (!existingColumns.has('unit')) await db.exec("ALTER TABLE products ADD COLUMN unit TEXT NOT NULL DEFAULT 'قطعة'")
     if (!existingColumns.has('price_on_request')) await db.exec('ALTER TABLE products ADD COLUMN price_on_request INTEGER NOT NULL DEFAULT 0 CHECK (price_on_request IN (0,1))')
+    if (!existingColumns.has('is_bundle')) await db.exec('ALTER TABLE products ADD COLUMN is_bundle INTEGER NOT NULL DEFAULT 0 CHECK (is_bundle IN (0,1))')
     const orderColumns = new Set((await db.prepare('PRAGMA table_info(orders)').all() as Array<{ name: string }>).map((column) => column.name))
     if (!orderColumns.has('customer_email')) await db.exec("ALTER TABLE orders ADD COLUMN customer_email TEXT NOT NULL DEFAULT ''")
     if (!orderColumns.has('payment_status')) await db.exec("ALTER TABLE orders ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED'")
     if (!orderColumns.has('payment_reference')) await db.exec("ALTER TABLE orders ADD COLUMN payment_reference TEXT NOT NULL DEFAULT ''")
     if (!orderColumns.has('payment_transaction_id')) await db.exec("ALTER TABLE orders ADD COLUMN payment_transaction_id TEXT NOT NULL DEFAULT ''")
     if (!orderColumns.has('payment_expires_at')) await db.exec("ALTER TABLE orders ADD COLUMN payment_expires_at TEXT NOT NULL DEFAULT ''")
+    if (!orderColumns.has('whatsapp_marketing_opt_in')) await db.exec('ALTER TABLE orders ADD COLUMN whatsapp_marketing_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (whatsapp_marketing_opt_in IN (0,1))')
 
     const defaults = defaultStoreSettings
     const insertSetting = db.prepare('INSERT OR IGNORE INTO store_settings (key,value) VALUES (?,?)')

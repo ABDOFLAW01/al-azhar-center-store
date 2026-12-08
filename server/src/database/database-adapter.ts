@@ -124,6 +124,7 @@ const postgresSchema = `
     stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
     image_url TEXT NOT NULL DEFAULT '',
     is_featured INTEGER NOT NULL DEFAULT 0 CHECK (is_featured IN (0,1)),
+    is_bundle INTEGER NOT NULL DEFAULT 0 CHECK (is_bundle IN (0,1)),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
     sku TEXT NOT NULL DEFAULT '',
     barcode TEXT NOT NULL DEFAULT '',
@@ -150,6 +151,12 @@ const postgresSchema = `
     payment_reference TEXT NOT NULL DEFAULT '',
     payment_transaction_id TEXT NOT NULL DEFAULT '',
     payment_expires_at TEXT NOT NULL DEFAULT '',
+    whatsapp_marketing_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (whatsapp_marketing_opt_in IN (0,1)),
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS guest_order_tracking (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS order_items (
@@ -160,6 +167,17 @@ const postgresSchema = `
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     unit_price INTEGER NOT NULL CHECK (unit_price >= 0)
   );
+  CREATE TABLE IF NOT EXISTS product_reviews (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE (product_id,user_id,order_id)
+  );
+  CREATE INDEX IF NOT EXISTS product_reviews_product_created_idx ON product_reviews (product_id,created_at DESC);
   CREATE TABLE IF NOT EXISTS store_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -260,11 +278,13 @@ export class PostgresAdapter implements DatabaseAdapter {
       ALTER TABLE products ADD COLUMN IF NOT EXISTS brand TEXT NOT NULL DEFAULT '';
       ALTER TABLE products ADD COLUMN IF NOT EXISTS unit TEXT NOT NULL DEFAULT 'قطعة';
       ALTER TABLE products ADD COLUMN IF NOT EXISTS price_on_request INTEGER NOT NULL DEFAULT 0 CHECK (price_on_request IN (0,1));
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS is_bundle INTEGER NOT NULL DEFAULT 0 CHECK (is_bundle IN (0,1));
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '';
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED';
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT NOT NULL DEFAULT '';
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_transaction_id TEXT NOT NULL DEFAULT '';
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_expires_at TEXT NOT NULL DEFAULT '';
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_marketing_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (whatsapp_marketing_opt_in IN (0,1));
     `)
     await this.pool.query("INSERT INTO store_settings (key,value) VALUES ('site_accent_color','#1f5d3a') ON CONFLICT (key) DO NOTHING")
   }
