@@ -161,12 +161,13 @@ img { display: block; }
 .home-hero h1 em { display:block; margin-top:10px; color:var(--brand); font-style:normal; }
 .home-hero-copy > p { max-width:620px; margin:0; color:var(--muted); font-size:clamp(1rem,calc(1.4vw * var(--font-scale)),1.1875rem); line-height:1.95; }
 .home-hero-actions,.home-contact-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:28px; }
-.home-primary-button,.home-secondary-button { min-height:50px; display:inline-flex; justify-content:center; align-items:center; gap:16px; padding:0 20px; border:1px solid transparent; border-radius:12px; font-weight:800; text-decoration:none; transition:translate .2s ease, scale .2s ease, box-shadow .2s ease, background .2s ease; }
+.home-primary-button,.home-secondary-button,.home-download-button { min-height:50px; display:inline-flex; justify-content:center; align-items:center; gap:16px; padding:0 20px; border:1px solid transparent; border-radius:12px; font-weight:800; text-decoration:none; transition:translate .2s ease, scale .2s ease, box-shadow .2s ease, background .2s ease; }
 .home-primary-button { background:var(--brand); color:var(--brand-foreground); box-shadow:0 12px 26px rgba(31,93,58,.18); }
 .home-secondary-button { background:rgba(255,255,255,.72); color:var(--ink); border-color:rgba(31,93,58,.12); }
-.home-primary-button:hover,.home-secondary-button:hover { box-shadow:0 12px 24px rgba(24,49,40,.12); }
-.home-primary-button span,.home-secondary-button span,.text-link span,.department-link span { font-size:1.125rem; transition:transform .2s ease; }
-.home-primary-button:hover span,.home-secondary-button:hover span,.text-link:hover span,.department-link:hover span { transform:translateX(-4px); }
+.home-download-button { background:var(--gold); color:#173929; box-shadow:0 10px 24px rgba(120,96,43,.18); }
+.home-primary-button:hover,.home-secondary-button:hover,.home-download-button:hover { box-shadow:0 12px 24px rgba(24,49,40,.12); }
+.home-primary-button span,.home-secondary-button span,.home-download-button span,.text-link span,.department-link span { font-size:1.125rem; transition:transform .2s ease; }
+.home-primary-button:hover span,.home-secondary-button:hover span,.home-download-button:hover span,.text-link:hover span,.department-link:hover span { transform:translateX(-4px); }
 .home-location { display:flex; align-items:center; gap:8px; margin-top:28px; color:var(--muted); font-size:0.8125rem; }
 .home-location span { color:var(--brand); font-size:1.25rem; }
 .home-visual { position:relative; z-index:1; min-height:480px; isolation:isolate; animation: visual-enter .9s .12s both; }

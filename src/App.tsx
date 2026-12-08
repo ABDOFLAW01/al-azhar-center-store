@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchLatestRelease, releaseAssetLabel, type AppRelease } from './releases'
+import { staticAppViewForPath, type AppView } from './routes'
 
 type FontScale = 'small'|'normal'|'large'|'xlarge'
-type AppView = 'home'|'shop'|'cart'|'checkout'|'account'|'admin'|'product'|'about'|'contact'|'downloads'|'payment-result'
 type PageDesignId = 'home'|'catalog'|'product'|'cart'|'checkout'|'account'|'about'|'contact'|'payment-result'
 type PageDesign = {
   background: string
@@ -1267,11 +1267,8 @@ export default function App() {
   useEffect(() => {
     const readRoute = () => {
       const path = window.location.pathname
-      if (path === '/contact') setView('contact')
-      else if (path === '/about') setView('about')
-      else if (path === '/downloads') setView('downloads')
-      else if (path === '/account') setView('account')
-      else if (path === '/shop' || path === '/catalog') setView('shop')
+      const staticView = staticAppViewForPath(path)
+      if (staticView) setView(staticView)
       else if (path === '/payment-result') {
         const parameters = new URLSearchParams(window.location.search)
         setPaymentResultOrderId(parameters.get('order_ref') || parameters.get('merchant_order_id') || parameters.get('order_id') || '')
@@ -2153,6 +2150,7 @@ export default function App() {
               <div className="home-hero-actions">
                 <button className="home-primary-button" onClick={openShop}>{contentText(language, storeSettings, 'home_primary_button', 'ادخل إلى المتجر')}<span aria-hidden="true">←</span></button>
                 <button className="home-secondary-button" onClick={() => document.getElementById('home-departments')?.scrollIntoView({ behavior: 'smooth' })}>{contentText(language, storeSettings, 'home_secondary_button', 'اكتشف الأقسام')}<span aria-hidden="true">↓</span></button>
+                <button className="home-download-button" onClick={() => navigate('/downloads','downloads')}>{language === 'ar' ? 'حمّل التطبيق الآن' : 'Download the app now'}<span aria-hidden="true">↓</span></button>
               </div>
               <div className="home-location"><span aria-hidden="true">⌖</span>{tx(storeSettings.store_location || 'شبين القناطر')}{language === 'ar' ? '، القليوبية' : ', Qalyubia'}</div>
             </div>
