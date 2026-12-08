@@ -157,7 +157,7 @@ export class StoreController {
   async recordTouch(@Body() body: { page?: unknown; target?: unknown }) {
     const rawPage = typeof body.page === 'string' ? body.page.trim() : ''
     const page = rawPage.startsWith('/product/') ? '/product/:id' : rawPage
-    const allowedPages = new Set(['/','/shop','/catalog','/about','/contact','/cart','/checkout','/account','/admin','/payment-result','/product/:id'])
+    const allowedPages = new Set(['/','/shop','/catalog','/about','/contact','/downloads','/cart','/checkout','/account','/admin','/payment-result','/product/:id'])
     const target = typeof body.target === 'string' ? body.target.trim() : ''
     if (!allowedPages.has(page) || !/^[a-zA-Z0-9_-]+(?: [a-zA-Z0-9_-]+){0,2}$/.test(target)) {
       throw new BadRequestException('بيانات التفاعل غير صحيحة')

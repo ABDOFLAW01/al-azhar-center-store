@@ -11,6 +11,7 @@
     "build:desktop": "tauri build",
     "mobile:sync": "npm run build && cap sync android",
     "mobile:assets": "capacitor-assets generate --assetPath public --iconBackgroundColor \"#1f5d3a\" --splashBackgroundColor \"#ffffff\"",
+    "test:web": "tsx --test tests/releases.test.ts",
     "admin:setup": "tsx --tsconfig tsconfig.server.json server/src/scripts/create-admin.ts",
     "test:api": "tsx --tsconfig tsconfig.server.json --test server/test/*.test.ts"
   },

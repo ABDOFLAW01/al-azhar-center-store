@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { fetchLatestRelease, releaseAssetLabel, type AppRelease } from './releases'
 
 type FontScale = 'small'|'normal'|'large'|'xlarge'
-type AppView = 'home'|'shop'|'cart'|'checkout'|'account'|'admin'|'product'|'about'|'contact'|'payment-result'
+type AppView = 'home'|'shop'|'cart'|'checkout'|'account'|'admin'|'product'|'about'|'contact'|'downloads'|'payment-result'
 type PageDesignId = 'home'|'catalog'|'product'|'cart'|'checkout'|'account'|'about'|'contact'|'payment-result'
 type PageDesign = {
   background: string
@@ -204,7 +205,7 @@ function parsePageDesigns(serialized?: string): Record<PageDesignId, PageDesign>
 }
 
 function designIdForView(view: AppView): PageDesignId|null {
-  if (view === 'admin') return null
+  if (view === 'admin' || view === 'downloads') return null
   if (view === 'shop') return 'catalog'
   return view
 }
@@ -806,7 +807,11 @@ export default function App() {
   const [view, setView] = useState<AppView>('home')
   const viewRef = useRef(view)
   viewRef.current = view
-  const [authMode, setAuthMode] = useState<'login'|'register'|null>(null)
+  const [authMode, setAuthMode] = useState<'login'|'register'|null>('register')
+  const [release, setRelease] = useState<AppRelease|null>(null)
+  const [releaseLoading, setReleaseLoading] = useState(false)
+  const [releaseError, setReleaseError] = useState('')
+  const [releaseRequest, setReleaseRequest] = useState(0)
   const [toast, setToast] = useState('')
   const [orderId, setOrderId] = useState('')
   const [orderSubmitting, setOrderSubmitting] = useState(false)
@@ -940,12 +945,37 @@ export default function App() {
 
   useEffect(() => {
     Promise.all([api('/api/categories'), api('/api/products'), api('/api/auth/me'), api('/api/settings'), api('/api/site-sections'), api('/api/payments/options')])
-      .then(([cats, items, session, settings, content, paymentOptions]) => { setCategories(cats); setProducts(items); setUser(session.user); setStoreSettings(settings); setSiteContent(content); setPaymobEnabled(paymentOptions.methods.includes('PAYMOB')) })
+      .then(([cats, items, session, settings, content, paymentOptions]) => {
+        setCategories(cats)
+        setProducts(items)
+        setUser(session.user)
+        if (session.user) setAuthMode(null)
+        setStoreSettings(settings)
+        setSiteContent(content)
+        setPaymobEnabled(paymentOptions.methods.includes('PAYMOB'))
+      })
       .catch((error: unknown) => {
         const detail = error instanceof Error ? error.message : 'Unknown error'
         notify(`${localizedText(language, 'تعذر الاتصال بالخادم')}: ${detail}`)
       })
   }, [])
+
+  useEffect(() => {
+    if (view !== 'downloads') return
+    const controller = new AbortController()
+    setReleaseLoading(true)
+    setReleaseError('')
+    fetchLatestRelease(controller.signal)
+      .then(setRelease)
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        setReleaseError(error instanceof Error ? error.message : 'Unable to load downloads')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setReleaseLoading(false)
+      })
+    return () => controller.abort()
+  }, [view, releaseRequest])
 
   useEffect(() => {
     if (!META_PIXEL_ID || marketingTrackingConsent !== 'granted' || view === 'admin') return
@@ -1004,6 +1034,7 @@ export default function App() {
         product: '/product/:id',
         about: '/about',
         contact: '/contact',
+        downloads: '/downloads',
         'payment-result': '/payment-result',
       } as const
       const page = viewRef.current === 'shop' && currentPath === '/shop'
@@ -1238,6 +1269,8 @@ export default function App() {
       const path = window.location.pathname
       if (path === '/contact') setView('contact')
       else if (path === '/about') setView('about')
+      else if (path === '/downloads') setView('downloads')
+      else if (path === '/account') setView('account')
       else if (path === '/shop' || path === '/catalog') setView('shop')
       else if (path === '/payment-result') {
         const parameters = new URLSearchParams(window.location.search)
@@ -1328,6 +1361,7 @@ export default function App() {
       product: '/product/:id',
       about: '/about',
       contact: '/contact',
+      downloads: '/downloads',
       'payment-result': '/payment-result',
     } as const
     const storedSource = sessionStorage.getItem('al-azhar-campaign-source')
@@ -2015,6 +2049,7 @@ export default function App() {
         <nav>
           <button className={`nav-button ${view === 'home' ? 'current' : ''}`} onClick={() => navigate('/','home')}>{copy.home}</button>
           <button className={`nav-button ${view === 'shop' ? 'current' : ''}`} onClick={openShop}>{copy.catalog}</button>
+          <button className={`nav-button ${view === 'downloads' ? 'current' : ''}`} onClick={() => navigate('/downloads','downloads')}>{language === 'ar' ? 'التنزيلات' : 'Downloads'}</button>
           <button className="nav-button" onClick={() => navigate('/about','about')}>{copy.about}</button>
           <button className="nav-button" onClick={() => navigate('/contact','contact')}>{copy.contact}</button>
           <button className="icon-button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} title={tx('تغيير المظهر')}>{theme === 'light' ? '☾' : '☀'}</button>
@@ -2038,6 +2073,7 @@ export default function App() {
             <div className="mobile-menu">
               <button onClick={() => navigate('/', 'home')}>{copy.home}</button>
               <button onClick={openShop}>{copy.catalog}</button>
+              <button onClick={() => navigate('/downloads','downloads')}>{language === 'ar' ? 'التنزيلات' : 'Downloads'}</button>
               <button onClick={() => navigate('/about', 'about')}>{copy.about}</button>
               <button onClick={() => navigate('/contact', 'contact')}>{copy.contact}</button>
               {user
@@ -2054,6 +2090,58 @@ export default function App() {
           )}
         </nav>
       </header>
+
+      {view === 'downloads' && (
+        <main className="downloads-page">
+          <section className="downloads-hero">
+            <span className="section-eyebrow">{language === 'ar' ? 'تطبيقات سنتر الأزهر' : 'Al Azhar Center apps'}</span>
+            <h1>{language === 'ar' ? 'التنزيلات' : 'Downloads'}</h1>
+            <p>{language === 'ar'
+              ? 'حمّل أحدث إصدار من تطبيقات سنتر الأزهر لأجهزتك مباشرة من GitHub.'
+              : 'Get the latest Al Azhar Center app installers for your devices, directly from GitHub.'}</p>
+            {release && <span className="downloads-version">{language === 'ar' ? 'أحدث إصدار' : 'Latest release'} · {release.tagName}</span>}
+          </section>
+          <section className="downloads-content" aria-live="polite">
+            {releaseLoading && <p className="downloads-status">{language === 'ar' ? 'جارٍ تحميل الإصدارات...' : 'Loading releases...'}</p>}
+            {!releaseLoading && releaseError && (
+              <div className="downloads-status downloads-error" role="alert">
+                <p>{language === 'ar' ? 'تعذر تحميل قائمة التنزيلات.' : 'Could not load the downloads list.'}</p>
+                <button type="button" onClick={() => setReleaseRequest((request) => request + 1)}>{language === 'ar' ? 'إعادة المحاولة' : 'Try again'}</button>
+              </div>
+            )}
+            {!releaseLoading && !releaseError && release && (
+              <>
+                <div className="downloads-heading">
+                  <div>
+                    <h2>{language === 'ar' ? 'اختر نظام التشغيل' : 'Choose your platform'}</h2>
+                    {release.publishedAt && <p>{language === 'ar' ? 'تاريخ الإصدار' : 'Released'} · {new Intl.DateTimeFormat(language === 'ar' ? 'ar-EG' : 'en-US', { dateStyle: 'medium' }).format(new Date(release.publishedAt))}</p>}
+                  </div>
+                  <a href={release.htmlUrl} target="_blank" rel="noopener noreferrer">{language === 'ar' ? 'ملاحظات الإصدار' : 'Release notes'} ↗</a>
+                </div>
+                {release.assets.length > 0 ? (
+                  <div className="download-grid">
+                    {release.assets.map((asset) => (
+                      <article className="download-card" key={asset.name}>
+                        <span className="download-icon" aria-hidden="true">↓</span>
+                        <div className="download-card-copy">
+                          <h3>{releaseAssetLabel(asset.name, language)}</h3>
+                          <p>{asset.name}</p>
+                          <small>{(asset.size / 1024 / 1024).toFixed(1)} MB</small>
+                        </div>
+                        <a className="download-button" href={asset.downloadUrl} target="_blank" rel="noopener noreferrer">
+                          {language === 'ar' ? 'تنزيل' : 'Download'}
+                        </a>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="downloads-status">{language === 'ar' ? 'لا توجد ملفات تثبيت متاحة في هذا الإصدار.' : 'No installers are available in this release.'}</p>
+                )}
+              </>
+            )}
+          </section>
+        </main>
+      )}
 
       {view === 'home' && (
         <main className="home-page" data-design-item="home-page">
@@ -3127,6 +3215,7 @@ export default function App() {
             <h2>{language === 'ar' ? 'تصفح الموقع' : 'Explore'}</h2>
             <button onClick={() => navigate('/','home')}>{copy.home}</button>
             <button onClick={openShop}>{copy.catalog}</button>
+            <button onClick={() => navigate('/downloads','downloads')}>{language === 'ar' ? 'التنزيلات' : 'Downloads'}</button>
             <button onClick={() => navigate('/about','about')}>{copy.about}</button>
             <button onClick={() => navigate('/contact','contact')}>{copy.contact}</button>
           </div>
