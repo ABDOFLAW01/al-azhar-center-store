@@ -764,11 +764,16 @@ export class StoreController {
       SELECT page,target,SUM(touch_count) AS count FROM site_touch_counts
       WHERE day>=? GROUP BY page,target ORDER BY count DESC LIMIT 100
     `).all(since) as Array<{ page: string; target: string; count: number | string }>
+    const byEvent = await this.database.db.prepare(`
+      SELECT page,target,SUM(touch_count) AS count FROM site_touch_counts
+      WHERE day>=? AND target LIKE 'event-%' GROUP BY page,target ORDER BY count DESC,target
+    `).all(since) as Array<{ page: string; target: string; count: number | string }>
     return {
       since,
       total: Number(total.count),
       byPage: byPage.map((item) => ({ ...item, count: Number(item.count) })),
       byTarget: byTarget.map((item) => ({ ...item, count: Number(item.count) })),
+      byEvent: byEvent.map((item) => ({ ...item, count: Number(item.count) })),
     }
   }
 

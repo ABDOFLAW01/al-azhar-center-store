@@ -26,6 +26,7 @@ type TouchAnalytics = {
   total: number
   byPage: Array<{ page: string; count: number }>
   byTarget: Array<{ page: string; target: string; count: number }>
+  byEvent: Array<{ page: string; target: string; count: number }>
 }
 type ChatbotAuditItem = { id: string; question: string; reply: string; model: string; created_at: string }
 type Category = { id: string; name: string; slug: string }
@@ -737,7 +738,7 @@ function contentText(language: 'ar'|'en', settings: StoreSettings, key: string, 
 }
 
 function ProductArt({ product, large = false, language = 'ar' }: { product: Product; large?: boolean; language?: 'ar'|'en' }) {
-  if (product.image_url) return <img className={large ? 'product-art large' : 'product-art'} src={assetUrl(product.image_url)} alt={localizedText(language, product.name)} />
+  if (product.image_url) return <img className={large ? 'product-art large' : 'product-art'} src={assetUrl(product.image_url)} alt={localizedText(language, product.name)} loading={large ? 'eager' : 'lazy'} decoding="async" />
   const icon = product.category_name.includes('القرآن') ? '📖'
     : product.category_name.includes('التجويد') ? '📚'
     : product.category_name.includes('السبح') ? '📿'
@@ -787,13 +788,14 @@ export default function App() {
   const [authMode, setAuthMode] = useState<'login'|'register'|null>(null)
   const [toast, setToast] = useState('')
   const [orderId, setOrderId] = useState('')
+  const [orderSubmitting, setOrderSubmitting] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState<'COD'|'PAYMOB'>('COD')
   const [paymobEnabled, setPaymobEnabled] = useState(false)
   const [paymentResultOrderId, setPaymentResultOrderId] = useState('')
   const [paymentResult, setPaymentResult] = useState<PaymentResult|null>(null)
   const [adminOrders, setAdminOrders] = useState<any[]>([])
   const [adminProducts, setAdminProducts] = useState<Product[]>([])
-  const [touchAnalytics, setTouchAnalytics] = useState<TouchAnalytics>({ since: '', total: 0, byPage: [], byTarget: [] })
+  const [touchAnalytics, setTouchAnalytics] = useState<TouchAnalytics>({ since: '', total: 0, byPage: [], byTarget: [], byEvent: [] })
   const [chatbotAudit, setChatbotAudit] = useState<ChatbotAuditItem[]>([])
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({})
   const [adminTab, setAdminTab] = useState<'overview'|'orders'|'products'|'categories'|'settings'|'content'|'users'|'catalog'|'analytics'|'chat-audit'>('overview')
@@ -850,9 +852,10 @@ export default function App() {
     ? `السلام عليكم، لم أجد "${missingProduct}" في المتجر. هل يمكن مساعدتي؟`
     : `Hello, I could not find "${missingProduct}" in the store. Can you help?`)}`
   const productInquiryUrl = (product: Product) => {
+    const productUrl = `${window.location.origin}/product/${encodeURIComponent(product.id)}`
     const message = language === 'ar'
-      ? `السلام عليكم، ما سعر وتوافر المنتج: ${product.name}؟`
-      : `Hello, what is the price and availability of: ${product.name}?`
+      ? `السلام عليكم، أريد الاستفسار عن سعر وتوافر المنتج وتكلفة التوصيل: ${product.name}\n${productUrl}`
+      : `Hello, I would like to ask about the price, availability, and delivery cost for: ${product.name}\n${productUrl}`
     return `${whatsappUrl}?text=${encodeURIComponent(message)}`
   }
   const storeEmail = storeSettings.store_email || 'abdoflaw01@gmail.com'
@@ -900,6 +903,13 @@ export default function App() {
         const detail = error instanceof Error ? error.message : 'Unknown error'
         notify(`${localizedText(language, 'تعذر الاتصال بالخادم')}: ${detail}`)
       })
+  }, [])
+
+  useEffect(() => {
+    const source = new URLSearchParams(window.location.search).get('utm_source')?.trim().toLowerCase()
+    if (source && ['facebook', 'instagram', 'meta'].includes(source)) {
+      sessionStorage.setItem('al-azhar-campaign-source', source)
+    }
   }, [])
 
   useEffect(() => {
@@ -992,6 +1002,10 @@ export default function App() {
   }, [user?.id, user?.role, adminTab])
 
   useEffect(() => localStorage.setItem('al-azhar-cart', JSON.stringify(cart)), [cart])
+
+  useEffect(() => {
+    if (view === 'product' && selectedProduct) recordFunnelEvent('view-content')
+  }, [view, selectedProduct?.id])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -1164,6 +1178,7 @@ export default function App() {
         setPaymentResult(status)
         if (status.paymentStatus === 'PAID') {
           setCart([])
+          recordFunnelEvent('purchase')
           return
         }
         if (['FAILED','EXPIRED','REVIEW'].includes(status.paymentStatus)) return
@@ -1203,6 +1218,34 @@ export default function App() {
     window.history.pushState({}, '', path)
     setView(nextView)
     setMobileMenuOpen(false)
+  }
+
+  function recordFunnelEvent(event: 'view-content'|'add-to-cart'|'begin-checkout'|'purchase'|'whatsapp-contact', pageOverride?: string) {
+    const pageByView = {
+      home: '/',
+      shop: '/catalog',
+      cart: '/cart',
+      checkout: '/checkout',
+      account: '/account',
+      admin: '/admin',
+      product: '/product/:id',
+      about: '/about',
+      contact: '/contact',
+      'payment-result': '/payment-result',
+    } as const
+    const storedSource = sessionStorage.getItem('al-azhar-campaign-source')
+    const source = storedSource && ['facebook', 'instagram', 'meta'].includes(storedSource) ? storedSource : ''
+    const target = `event-${event}${source ? `-${source}` : ''}`
+    void api('/api/analytics/touch', {
+      method: 'POST',
+      body: JSON.stringify({ page: pageOverride || pageByView[viewRef.current], target }),
+    }).catch((error: unknown) => console.error('Unable to record anonymous store conversion event', error))
+  }
+
+  function beginCheckout() {
+    if (cart.length === 0) return
+    recordFunnelEvent('begin-checkout', '/checkout')
+    navigate('/checkout', 'checkout')
   }
 
   function previewDesignPage(page: PageDesignId) {
@@ -1340,6 +1383,8 @@ export default function App() {
   function addToCart(product: Product) {
     if (product.price_on_request === 1) return notify(language === 'ar' ? 'يرجى الاستفسار عن سعر المنتج قبل الطلب' : 'Please ask us for this product’s price before ordering')
     if (product.stock < 1) return notify(tx('هذا المنتج نفد من المخزون'))
+    const existing = cart.find((item) => item.product.id === product.id)
+    if (existing && existing.quantity >= product.stock) return notify(tx('وصلت للحد المتاح من هذا المنتج'))
     setCart((current) => {
       const existing = current.find((item) => item.product.id === product.id)
       if (existing) {
@@ -1348,6 +1393,7 @@ export default function App() {
       }
       return [...current, { product, quantity: 1 }]
     })
+    recordFunnelEvent('add-to-cart')
     notify('تمت الإضافة إلى السلة')
   }
 
@@ -1381,6 +1427,8 @@ export default function App() {
 
   async function submitOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (orderSubmitting || cart.length === 0) return
+    setOrderSubmitting(true)
     const form = new FormData(event.currentTarget)
     try {
       const order = await api('/api/orders', {
@@ -1395,8 +1443,10 @@ export default function App() {
         window.location.assign(order.checkoutUrl)
         return
       }
+      recordFunnelEvent('purchase')
       setOrderId(order.id); setCart([]); navigate('/catalog','shop'); notify('تم تسجيل الطلب بنجاح')
     } catch (error) { notify((error as Error).message) }
+    finally { setOrderSubmitting(false) }
   }
 
   async function logout() {
@@ -1592,7 +1642,7 @@ export default function App() {
     if (!window.confirm(confirmation)) return
     try {
       await api('/api/admin/analytics/touches', { method: 'DELETE' })
-      setTouchAnalytics((current) => ({ ...current, total: 0, byPage: [], byTarget: [] }))
+      setTouchAnalytics((current) => ({ ...current, total: 0, byPage: [], byTarget: [], byEvent: [] }))
       notify(language === 'ar' ? 'تمت إعادة تعيين عدد اللمسات' : 'Touch count reset')
     } catch (error) { notify((error as Error).message) }
   }
@@ -1887,14 +1937,16 @@ export default function App() {
                 {products.slice(0, 6).map((product) => (
                   <article className="product-card" key={product.id} data-design-item={`home-product-${product.id}`}>
                     {product.is_featured === 1 && <span className="badge">{tx('الأكثر طلباً')}</span>}
-                    <ProductArt product={product} language={language} />
+                    <button type="button" className="product-image-link" onClick={() => openProduct(product)} aria-label={language === 'ar' ? `عرض تفاصيل ${tx(product.name)}` : `View ${tx(product.name)} details`}>
+                      <ProductArt product={product} language={language} />
+                    </button>
                     <small>{tx(product.category_name)}</small>
                     <h3><button className="product-title-link" onClick={() => openProduct(product)}>{tx(product.name)}</button></h3>
                     <p>{tx(product.description)}</p>
                     <div className="price-row">
-                      <div><strong>{product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(product.price, language)}</strong></div>
+                      <div><strong>{product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(product.price, language)}</strong>{product.price_on_request !== 1 && product.old_price ? <del>{money(product.old_price, language)}</del> : null}</div>
                       {product.price_on_request === 1
-                        ? <a className="price-inquiry-button" href={productInquiryUrl(product)} target="_blank" rel="noopener noreferrer">{tx('استعلم عن السعر')}</a>
+                        ? <a className="price-inquiry-button" href={productInquiryUrl(product)} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{tx('استعلم عن السعر')}</a>
                         : <button disabled={product.stock < 1} onClick={() => addToCart(product)}>{product.stock < 1 ? copy.soldOut : `${copy.add} +`}</button>}
                     </div>
                   </article>
@@ -1903,7 +1955,7 @@ export default function App() {
             ) : (
               <div className="home-products-empty">
                 <p>{language === 'ar' ? 'اسألنا عن المنتجات المتاحة أو اطلب منتجًا غير ظاهر هنا.' : 'Ask us what is available or request a product that is not listed.'}</p>
-                <a className="home-primary-button" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer">{language === 'ar' ? 'اسألنا على واتساب' : 'Ask us on WhatsApp'}<span aria-hidden="true">↗</span></a>
+                <a className="home-primary-button" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{language === 'ar' ? 'اسألنا على واتساب' : 'Ask us on WhatsApp'}<span aria-hidden="true">↗</span></a>
               </div>
             )}
           </section>
@@ -1950,7 +2002,7 @@ export default function App() {
           <section className="home-contact-cta" data-design-item="home-contact">
             <div><span className="section-eyebrow">{contentText(language, storeSettings, 'home_contact_eyebrow', 'تحتاج مساعدة؟')}</span><h2>{contentText(language, storeSettings, 'home_contact_title', 'اسألنا عن قسم أو خدمة')}</h2><p>{contentText(language, storeSettings, 'home_contact_description', 'تواصل معنا مباشرة لمعرفة التفاصيل والتوافر.')}</p></div>
             <div className="home-contact-actions">
-              <a className="home-primary-button" href={whatsappUrl} target="_blank" rel="noopener noreferrer">{contentText(language, storeSettings, 'home_contact_button', 'راسلنا على واتساب')}<span aria-hidden="true">↗</span></a>
+              <a className="home-primary-button" href={whatsappUrl} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{contentText(language, storeSettings, 'home_contact_button', 'راسلنا على واتساب')}<span aria-hidden="true">↗</span></a>
               <button className="home-secondary-button" onClick={() => navigate('/contact','contact')}>{language === 'ar' ? 'كل طرق التواصل' : 'All contact details'}<span aria-hidden="true">←</span></button>
             </div>
           </section>
@@ -2004,7 +2056,7 @@ export default function App() {
                       <div className="empty-category-list">
                         {categories.map((category) => <span key={category.id}>{tx(category.name)}</span>)}
                       </div>
-                      <a className="empty-whatsapp-link" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer">
+                      <a className="empty-whatsapp-link" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>
                         {language === 'ar' ? 'استفسر عبر واتساب' : 'Ask us on WhatsApp'}
                       </a>
                     </>
@@ -2012,7 +2064,7 @@ export default function App() {
                     <>
                       <b>{copy.noResults}</b>
                       <p>{language === 'ar' ? 'جرّب اسمًا آخر أو تصنيفًا مختلفًا، أو اسألنا وسنساعدك.' : 'Try another name or category, or ask us and we will help.'}</p>
-                      <a className="empty-whatsapp-link" href={missingProductUrl} target="_blank" rel="noopener noreferrer">
+                      <a className="empty-whatsapp-link" href={missingProductUrl} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>
                         {language === 'ar' ? 'اسأل عن المنتج على واتساب' : 'Ask about it on WhatsApp'}
                       </a>
                     </>
@@ -2023,14 +2075,16 @@ export default function App() {
                   {filtered.map((product) => (
                     <article className="product-card" key={product.id} data-design-item={`product-${product.id}`}>
                       {product.is_featured === 1 && <span className="badge">{tx("الأكثر طلباً")}</span>}
-                      <ProductArt product={product} language={language} />
+                      <button type="button" className="product-image-link" onClick={() => openProduct(product)} aria-label={language === 'ar' ? `عرض تفاصيل ${tx(product.name)}` : `View ${tx(product.name)} details`}>
+                        <ProductArt product={product} language={language} />
+                      </button>
                       <small>{tx(product.category_name)}</small>
                       <h3><button className="product-title-link" onClick={() => openProduct(product)}>{tx(product.name)}</button></h3>
                       <p>{tx(product.description)}</p>
                       <div className="price-row">
                         <div><strong>{product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(product.price, language)}</strong>{product.price_on_request !== 1 && product.old_price ? <del>{money(product.old_price, language)}</del> : null}</div>
                         {product.price_on_request === 1
-                          ? <a className="price-inquiry-button" href={productInquiryUrl(product)} target="_blank" rel="noopener noreferrer">{tx('استعلم عن السعر')}</a>
+                          ? <a className="price-inquiry-button" href={productInquiryUrl(product)} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{tx('استعلم عن السعر')}</a>
                           : <button disabled={product.stock < 1} onClick={() => addToCart(product)}>{product.stock < 1 ? copy.soldOut : `${copy.add} +`}</button>}
                       </div>
                     </article>
@@ -2061,7 +2115,15 @@ export default function App() {
               </section>
               <aside className="summary">
                 <h2>{tx("ملخص الطلب")}</h2><dl><div><dt>{tx("المجموع الفرعي")}</dt><dd>{money(subtotal, language)}</dd></div><div><dt>{tx("التوصيل")}</dt><dd>{shipping ? money(shipping, language) : tx('مجاني')}</dd></div><div className="total"><dt>{tx("الإجمالي")}</dt><dd>{money(subtotal + shipping, language)}</dd></div></dl>
-                <button onClick={() => setView('checkout')}>{language === 'ar' ? 'إتمام الطلب' : 'Proceed to checkout'}</button>
+                {freeShippingThreshold > 0 && (subtotal >= freeShippingThreshold
+                  ? <p className="shipping-progress success">{language === 'ar' ? 'رائع! حصلت على توصيل مجاني.' : 'Great! You unlocked free delivery.'}</p>
+                  : <div className="shipping-progress">
+                      <p>{language === 'ar' ? `أضف ${money(freeShippingThreshold - subtotal, language)} لتحصل على توصيل مجاني.` : `Add ${money(freeShippingThreshold - subtotal, language)} for free delivery.`}</p>
+                      <div role="progressbar" aria-label={language === 'ar' ? 'التقدم نحو التوصيل المجاني' : 'Progress toward free delivery'} aria-valuemin={0} aria-valuemax={freeShippingThreshold} aria-valuenow={Math.min(subtotal, freeShippingThreshold)}>
+                        <span style={{ width: `${Math.min(100, Math.round((subtotal / freeShippingThreshold) * 100))}%` }} />
+                      </div>
+                    </div>)}
+                <button onClick={beginCheckout}>{language === 'ar' ? 'إتمام الطلب' : 'Proceed to checkout'}</button>
               </aside>
             </div>
           )}
@@ -2071,31 +2133,38 @@ export default function App() {
       {view === 'checkout' && (
         <main className="page checkout-page" data-design-item="checkout-page">
           <div className="page-title"><span>{language === 'ar' ? 'طريقة الدفع والتوصيل' : 'Payment and delivery'}</span><h1>{language === 'ar' ? 'إتمام الطلب' : 'Checkout'}</h1></div>
-          <form className="checkout-form" onSubmit={submitOrder}>
+          {cart.length === 0 ? (
+            <div className="empty tall"><b>{language === 'ar' ? 'سلتك فارغة' : 'Your cart is empty'}</b><p>{language === 'ar' ? 'أضف المنتجات التي تريدها أولاً، ويمكنك إتمام الطلب كزائر بدون إنشاء حساب.' : 'Add products first. You can check out as a guest without creating an account.'}</p><button onClick={openShop}>{language === 'ar' ? 'تصفح المنتجات' : 'Browse products'}</button></div>
+          ) : <form className="checkout-form" onSubmit={submitOrder}>
             <section>
+              <div className="checkout-assurance">
+                <span aria-hidden="true">✓</span>
+                <p>{language === 'ar' ? 'اطلب كزائر بدون إنشاء حساب. الدفع عند الاستلام متاح، وتظهر رسوم التوصيل والإجمالي قبل التأكيد.' : 'Check out as a guest without an account. Cash on delivery is available, and delivery fees and total are shown before confirmation.'}</p>
+              </div>
               <h2>{tx("معلوماتك")}</h2>
               <div className="form-grid">
-                <label>{tx("الاسم بالكامل")}<input name="name" required defaultValue={user?.name ?? ''} /></label>
-                <label>{tx("رقم الهاتف")}<input name="phone" required inputMode="tel" defaultValue={user?.phone ?? ''} /></label>
-                <label className="wide">{tx('البريد الإلكتروني')}{paymentMethod === 'PAYMOB' && ` (${tx('مطلوب للدفع الإلكتروني')})`}<input name="email" type="email" required={paymentMethod === 'PAYMOB'} defaultValue={user?.email ?? ''} /></label>
+                <label>{tx("الاسم بالكامل")}<input name="name" autoComplete="name" required defaultValue={user?.name ?? ''} /></label>
+                <label>{tx("رقم الهاتف")}<input name="phone" autoComplete="tel" required inputMode="tel" defaultValue={user?.phone ?? ''} /></label>
+                <label className="wide">{tx('البريد الإلكتروني')}{paymentMethod === 'PAYMOB' && ` (${tx('مطلوب للدفع الإلكتروني')})`}<input name="email" type="email" autoComplete="email" required={paymentMethod === 'PAYMOB'} defaultValue={user?.email ?? ''} /></label>
                 <label>{tx("المحافظة")}<select name="city" required><option value="">{tx("اختر المحافظة")}</option><option>{tx("القليوبية")}</option><option>{tx("القاهرة")}</option><option>{tx("الجيزة")}</option><option>{tx("محافظة أخرى")}</option></select></label>
-                <label className="wide">{tx("العنوان بالتفصيل")}<textarea name="address" required rows={3} /></label>
+                <label className="wide">{tx("العنوان بالتفصيل")}<textarea name="address" autoComplete="street-address" required rows={3} /></label>
                 <label className="wide">{tx("ملاحظات للطلب")}<textarea name="notes" rows={2} /></label>
               </div>
             </section>
             <aside className="summary">
               <h2>{tx("طلبك")}</h2>
               {cart.map((item) => <div className="mini-line" key={item.product.id}><span>{tx(item.product.name)} × {item.quantity}</span><b>{item.product.price_on_request === 1 ? tx('السعر عند الاستفسار') : money(item.product.price * item.quantity, language)}</b></div>)}
-              <dl><div><dt>{tx("التوصيل")}</dt><dd>{shipping ? money(shipping, language) : tx('مجاني')}</dd></div><div className="total"><dt>{tx("الإجمالي")}</dt><dd>{money(subtotal + shipping, language)}</dd></div></dl>
+              <dl><div><dt>{tx("المجموع الفرعي")}</dt><dd>{money(subtotal, language)}</dd></div><div><dt>{tx("التوصيل")}</dt><dd>{shipping ? money(shipping, language) : tx('مجاني')}</dd></div><div className="total"><dt>{tx("الإجمالي")}</dt><dd>{money(subtotal + shipping, language)}</dd></div></dl>
+              {freeShippingThreshold > 0 && subtotal < freeShippingThreshold && <p className="shipping-progress">{language === 'ar' ? `باقي ${money(freeShippingThreshold - subtotal, language)} للتوصيل المجاني.` : `Add ${money(freeShippingThreshold - subtotal, language)} for free delivery.`}</p>}
               <fieldset className="payment-method-options">
                 <legend>{tx("طريقة الدفع")}</legend>
                 <label><input type="radio" name="payment-method" value="COD" checked={paymentMethod === 'COD'} onChange={() => setPaymentMethod('COD')} />{tx(" الدفع عند الاستلام")}</label>
                 {paymobEnabled && <label><input type="radio" name="payment-method" value="PAYMOB" checked={paymentMethod === 'PAYMOB'} onChange={() => setPaymentMethod('PAYMOB')} />{tx(" الدفع الإلكتروني الآمن عبر Paymob")}</label>}
               </fieldset>
               {paymentMethod === 'PAYMOB' && <p className="payment-method-note">{tx("بعد تأكيد الطلب ستنتقل إلى صفحة Paymob لإتمام الدفع؛ بيانات البطاقة لا تمر عبر متجرنا.")}</p>}
-              <button type="submit">{tx(paymentMethod === 'PAYMOB' ? 'المتابعة إلى الدفع الإلكتروني' : 'تأكيد الطلب والدفع عند الاستلام')}</button>
+              <button type="submit" disabled={orderSubmitting} aria-busy={orderSubmitting}>{orderSubmitting ? (language === 'ar' ? 'جارٍ تأكيد الطلب…' : 'Placing your order…') : tx(paymentMethod === 'PAYMOB' ? 'المتابعة إلى الدفع الإلكتروني' : 'تأكيد الطلب والدفع عند الاستلام')}</button>
             </aside>
-          </form>
+          </form>}
         </main>
       )}
 
@@ -2140,6 +2209,11 @@ export default function App() {
               {selectedProduct.price_on_request === 1
                 ? <a className="detail-cart detail-price-inquiry" href={productInquiryUrl(selectedProduct)} target="_blank" rel="noopener noreferrer">{tx('استعلم عن السعر')}</a>
                 : <button className="detail-cart" disabled={selectedProduct.stock < 1} onClick={() => addToCart(selectedProduct)}>{language === 'ar' ? 'أضف للسلة' : 'Add to cart'}</button>}
+              <div className="product-trust-points">
+                <span><b aria-hidden="true">✓</b>{language === 'ar' ? 'الدفع عند الاستلام متاح' : 'Cash on delivery available'}</span>
+                <span><b aria-hidden="true">✓</b>{language === 'ar' ? 'رسوم التوصيل تظهر قبل تأكيد الطلب' : 'Delivery fees shown before confirmation'}</span>
+                <a href={productInquiryUrl(selectedProduct)} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{language === 'ar' ? 'اسألنا عن المنتج والتوصيل على واتساب' : 'Ask about this product and delivery on WhatsApp'} ↗</a>
+              </div>
             </div>
           </div>
         </main>
@@ -2368,6 +2442,17 @@ export default function App() {
               {touchAnalytics.total === 0
                 ? <div className="empty"><b>{tx('لا توجد تفاعلات مسجلة بعد')}</b></div>
                 : <div className="admin-analytics-columns">
+                    <section className="analytics-conversion-events">
+                      <h2>{language === 'ar' ? 'مسار التحويل المجهول' : 'Anonymous conversion funnel'}</h2>
+                      <p>{language === 'ar' ? 'أحداث مجمعة فقط، دون أسماء أو بيانات حسابات.' : 'Aggregated events only; no names or account details.'}</p>
+                      {touchAnalytics.byEvent.map((item) => (
+                        <article key={`${item.page}-${item.target}`}>
+                          <div><code>{item.target.replace(/^event-/, '').replace(/-/g, ' ')}</code><small>{item.page}</small></div>
+                          <b>{item.count.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-EG')}</b>
+                        </article>
+                      ))}
+                      {touchAnalytics.byEvent.length === 0 && <small>{language === 'ar' ? 'ستظهر هنا مشاهدات المنتجات والإضافة للسلة وبدء الدفع والشراء ونقرات واتساب.' : 'Product views, cart adds, checkout starts, purchases and WhatsApp clicks will appear here.'}</small>}
+                    </section>
                     <section>
                       <h2>{tx('حسب الصفحة')}</h2>
                       {touchAnalytics.byPage.map((item) => <article key={item.page}><code>{item.page}</code><b>{item.count.toLocaleString(language === 'ar' ? 'ar-EG' : 'en-EG')}</b></article>)}
@@ -2775,11 +2860,13 @@ export default function App() {
       {orderId && (
         <div className="modal-backdrop" onMouseDown={() => setOrderId('')}>
           <section className="modal success-modal" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="success-check">✓</div><h2>{tx("تم تأكيد طلبك")}</h2><p>{tx("رقم الطلب: ")}<strong>{orderId.slice(0,8)}</strong></p><button onClick={() => setOrderId('')}>{tx("متابعة التسوق")}</button>
+            <div className="success-check">✓</div><h2>{tx("تم تأكيد طلبك")}</h2><p>{tx("رقم الطلب: ")}<strong>{orderId.slice(0,8)}</strong></p>
+            <a className="success-order-whatsapp" href={`${whatsappUrl}?text=${encodeURIComponent(language === 'ar' ? `السلام عليكم، أحتاج مساعدة بخصوص طلبي رقم ${orderId}.` : `Hello, I need help with order ${orderId}.`)}`} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')}>{language === 'ar' ? 'استفسر عن الطلب على واتساب' : 'Ask about this order on WhatsApp'}</a>
+            <button onClick={() => setOrderId('')}>{tx("متابعة التسوق")}</button>
           </section>
         </div>
       )}
-      <a className="whatsapp-float" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer" aria-label={language === 'ar' ? 'اسألنا على واتساب عن أي منتج أو خدمة' : 'Ask us on WhatsApp about any product or service'}>
+      <a className="whatsapp-float" href={`${whatsappUrl}?text=${whatsappQuestion}`} target="_blank" rel="noopener noreferrer" onClick={() => recordFunnelEvent('whatsapp-contact')} aria-label={language === 'ar' ? 'اسألنا على واتساب عن أي منتج أو خدمة' : 'Ask us on WhatsApp about any product or service'}>
         <span aria-hidden="true">↗</span>{language === 'ar' ? 'واتساب لأي استفسار' : 'Ask us on WhatsApp'}
       </a>
       <div className={`chat-widget ${chatOpen ? 'open' : ''}`}>
