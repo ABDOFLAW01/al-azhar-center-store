@@ -363,7 +363,7 @@ img { display: block; }
 .admin-tabs { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
 .admin-tabs button { border: 0; background: transparent; padding: 12px 14px; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; }
 .admin-tabs button.active { color: var(--brand); border-bottom-color: var(--brand); font-weight: 800; }
-.page-designer { position:fixed; z-index:100; top:14px; inset-inline-end:14px; display:grid; gap:15px; width:min(390px,calc(100vw - 28px)); max-height:calc(100dvh - 28px); overflow:auto; padding:18px; border:1px solid color-mix(in srgb,var(--brand) 38%,var(--line)); border-radius:18px; background:var(--surface); color:var(--ink); box-shadow:0 20px 60px rgba(8,18,14,.32); }
+.page-designer { position:fixed; z-index:100; top:14px; inset-inline-end:14px; display:grid; gap:15px; width:min(520px,calc(100vw - 28px)); max-height:calc(100dvh - 28px); overflow:auto; padding:18px; border:1px solid color-mix(in srgb,var(--brand) 38%,var(--line)); border-radius:18px; background:var(--surface); color:var(--ink); box-shadow:0 20px 60px rgba(8,18,14,.32); }
 .page-designer-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
 .page-designer-heading h2 { margin:0; font-size:1.1rem; }
 .page-designer-heading p { margin:5px 0 0; color:var(--muted); font-size:.8rem; }
