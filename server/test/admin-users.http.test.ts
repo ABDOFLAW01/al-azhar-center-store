@@ -370,7 +370,7 @@ test('admin can disable and permanently delete customer accounts safely', async 
         home: {
           background: '#f3f5f0', radius: 8, depth: 4,
           offsets: { 'home-hero': { x: 25, y: -15 } },
-          items: { 'item-a1b2c3': { color: '#245a3d', fontSize: 24, fontWeight: 700, radius: 8, text: 'عنوان مخصص' } },
+          items: { 'item-a1b2c3': { color: '#245a3d', fontSize: 24, fontWeight: 700, radius: 8, text: { ar: 'عنوان مخصص', en: 'Custom heading' } } },
         },
       }),
     }, adminCookie)
@@ -390,7 +390,7 @@ test('admin can disable and permanently delete customer accounts safely', async 
       home: {
         background: '#f3f5f0', radius: 8, depth: 4,
         offsets: { 'home-hero': { x: 25, y: -15 } },
-        items: { 'item-a1b2c3': { color: '#245a3d', fontSize: 24, fontWeight: 700, radius: 8, text: 'عنوان مخصص' } },
+        items: { 'item-a1b2c3': { color: '#245a3d', fontSize: 24, fontWeight: 700, radius: 8, text: { ar: 'عنوان مخصص', en: 'Custom heading' } } },
       },
     })
     const unsupportedSetting = await request('/api/admin/settings', 'PATCH', { ignored_setting: 'must not be stored' }, adminCookie)

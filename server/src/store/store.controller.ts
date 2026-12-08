@@ -107,8 +107,18 @@ function validatePageDesigns(serialized: string) {
         if (item.radius !== undefined && (typeof item.radius !== 'number' || !Number.isInteger(item.radius) || item.radius < 0 || item.radius > 32)) {
           throw new BadRequestException('استدارة العنصر غير صحيحة')
         }
-        if (item.text !== undefined && (typeof item.text !== 'string' || item.text.length > 240)) {
-          throw new BadRequestException('نص العنصر غير صحيح')
+        if (item.text !== undefined) {
+          if (typeof item.text === 'string') {
+            if (item.text.length > 240) throw new BadRequestException('نص العنصر غير صحيح')
+          } else if (!item.text || typeof item.text !== 'object' || Array.isArray(item.text)) {
+            throw new BadRequestException('نص العنصر غير صحيح')
+          } else {
+            const translations = item.text as Record<string, unknown>
+            if (Object.keys(translations).some((language) => !['ar','en'].includes(language))
+              || Object.values(translations).some((text) => typeof text !== 'string' || text.length > 240)) {
+              throw new BadRequestException('نص العنصر غير صحيح')
+            }
+          }
         }
       }
     }

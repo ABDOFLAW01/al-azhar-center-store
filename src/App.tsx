@@ -15,7 +15,7 @@ type PageDesign = {
   offsets: Record<string, { x: number; y: number }>
   items: Record<string, PageDesignItem>
 }
-type PageDesignItem = { color?: string; background?: string; fontSize?: number; fontWeight?: number; radius?: number; text?: string }
+type PageDesignItem = { color?: string; background?: string; fontSize?: number; fontWeight?: number; radius?: number; text?: Partial<Record<'ar'|'en', string>> }
 type User = { id: string; name: string; email: string; phone: string; role: 'CUSTOMER'|'ADMIN'; avatar_url: string; accent_color: string; font_scale: FontScale }
 type AdminAccount = {
   id: string; name: string; email: string; phone: string; role: User['role']
@@ -73,7 +73,7 @@ function designKeyHash(value: string) {
 
 function assignDesignItemKeys(root: HTMLElement, page: PageDesignId) {
   for (const element of root.querySelectorAll<HTMLElement>(designableElementSelector)) {
-    if (element.dataset.designItem || element.closest('.page-designer')) continue
+    if (element.dataset.designItem || element.closest('.page-designer,[aria-hidden="true"]')) continue
     let parent = element.parentElement
     while (parent && parent !== root && !parent.dataset.designItem) parent = parent.parentElement
     const path: string[] = []
@@ -87,6 +87,33 @@ function assignDesignItemKeys(root: HTMLElement, page: PageDesignId) {
     }
     const context = parent?.dataset.designItem || page
     element.dataset.designItem = `item-${designKeyHash(`${context}:${path.join('/')}`)}`
+  }
+}
+
+function assignDesignWordKeys(root: HTMLElement) {
+  for (const element of root.querySelectorAll<HTMLElement>(designableElementSelector)) {
+    if (element.dataset.designWord === 'true' || element.closest('.page-designer,[aria-hidden="true"]')) continue
+    let wordIndex = Array.from(element.querySelectorAll<HTMLElement>('[data-design-word]'))
+      .filter((word) => word.dataset.designOwner === element.dataset.designItem).length
+    for (const node of Array.from(element.childNodes)) {
+      if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue?.trim()) continue
+      const tokens = node.nodeValue.match(/\s+|[^\s]+/gu) || []
+      const fragment = document.createDocumentFragment()
+      for (const token of tokens) {
+        if (/^\s+$/u.test(token)) {
+          fragment.append(document.createTextNode(token))
+          continue
+        }
+        const word = document.createElement('span')
+        word.dataset.designItem = `word-${designKeyHash(`${element.dataset.designItem || ''}:${wordIndex}`)}`
+        word.dataset.designWord = 'true'
+        word.dataset.designOwner = element.dataset.designItem || ''
+        word.textContent = token
+        fragment.append(word)
+        wordIndex += 1
+      }
+      node.replaceWith(fragment)
+    }
   }
 }
 
@@ -151,7 +178,16 @@ function parsePageDesigns(serialized?: string): Record<PageDesignId, PageDesign>
         if (typeof item.fontSize === 'number' && Number.isInteger(item.fontSize)) savedItem.fontSize = Math.max(8, Math.min(64, item.fontSize))
         if (typeof item.fontWeight === 'number' && [400,500,600,700,800].includes(item.fontWeight)) savedItem.fontWeight = item.fontWeight
         if (typeof item.radius === 'number' && Number.isInteger(item.radius)) savedItem.radius = Math.max(0, Math.min(32, item.radius))
-        if (typeof item.text === 'string') savedItem.text = item.text.slice(0, 240)
+        if (typeof item.text === 'string') {
+          savedItem.text = { ar: item.text.slice(0, 240), en: item.text.slice(0, 240) }
+        } else if (item.text && typeof item.text === 'object' && !Array.isArray(item.text)) {
+          const text = item.text as Record<string, unknown>
+          const savedText: Partial<Record<'ar'|'en', string>> = {}
+          for (const language of ['ar','en'] as const) {
+            if (typeof text[language] === 'string') savedText[language] = text[language].slice(0, 240)
+          }
+          if (Object.keys(savedText).length > 0) savedItem.text = savedText
+        }
         if (Object.keys(savedItem).length > 0) design.items[key] = savedItem
       }
     }
@@ -846,6 +882,7 @@ export default function App() {
   const selectedDesignElement = selectedDesignItem
     ? Array.from(document.querySelectorAll<HTMLElement>('[data-design-item]')).find((element) => element.dataset.designItem === selectedDesignItem) || null
     : null
+  const selectedDesignControl = selectedDesignElement?.closest<HTMLElement>('button,a') || null
   const selectedDesignElementText = selectedDesignElement
     ? directTextNodes(selectedDesignElement).map((node) => node.nodeValue || '').join('').trim()
     : ''
@@ -853,6 +890,7 @@ export default function App() {
     ? `${selectedDesignElement.tagName.toLowerCase()}${selectedDesignElementText ? ` · ${selectedDesignElementText}` : ''}`
     : ''
   const selectedDesignCanEditText = Boolean(selectedDesignElement
+    && !selectedDesignElement.querySelector('[data-design-word]')
     && (directTextNodes(selectedDesignElement).length > 0 || selectedDesignElement.childElementCount === 0))
 
   useEffect(() => {
@@ -997,7 +1035,10 @@ export default function App() {
     root.style.setProperty('--page-design-depth', `${activePageDesign.depth}px`)
 
     const appRoot = document.querySelector<HTMLElement>('.app')
-    if (appRoot) assignDesignItemKeys(appRoot, activeDesignPage || 'home')
+    if (appRoot) {
+      assignDesignItemKeys(appRoot, activeDesignPage || 'home')
+      assignDesignWordKeys(appRoot)
+    }
     appRoot?.querySelectorAll<HTMLElement>('[data-design-item]').forEach((element) => {
       const key = element.dataset.designItem || ''
       const offset = activePageDesign.offsets[key]
@@ -1008,10 +1049,13 @@ export default function App() {
       element.style.fontSize = itemStyle?.fontSize ? `${itemStyle.fontSize}px` : ''
       element.style.fontWeight = itemStyle?.fontWeight ? String(itemStyle.fontWeight) : ''
       element.style.borderRadius = itemStyle?.radius !== undefined ? `${itemStyle.radius}px` : ''
-      applyDesignItemText(element, itemStyle?.text)
+      const textOverride = element.dataset.designWord === 'true' || !element.querySelector('[data-design-word]')
+        ? itemStyle?.text?.[language]
+        : undefined
+      applyDesignItemText(element, textOverride)
       element.toggleAttribute('data-design-selected', designEditorOpen && key === selectedDesignItem)
     })
-  }, [activeDesignPage, activePageDesign, appliedAccentColor, designEditorOpen, pageDesignIsCustom, selectedDesignItem, theme, view])
+  }, [activeDesignPage, activePageDesign, appliedAccentColor, designEditorOpen, language, pageDesignIsCustom, selectedDesignItem, theme, view])
 
   useEffect(() => {
     if (!designEditorOpen) return
@@ -1220,7 +1264,7 @@ export default function App() {
     }))
   }
 
-  function updateSelectedDesignItemField(field: keyof PageDesignItem, value: string | number | undefined) {
+  function updateSelectedDesignItemField<K extends keyof PageDesignItem>(field: K, value: PageDesignItem[K] | undefined) {
     if (!selectedDesignItem) return
     setPageDesignDrafts((current) => {
       const items = { ...current[designPage].items }
@@ -2858,6 +2902,11 @@ export default function App() {
             <p>{language === 'ar' ? 'اضغط على الزر أو النص المطلوب لتحديده، أو اسحبه لتغيير مكانه.' : 'Select a button or text to edit it, or drag it to reposition it.'}</p>
             {selectedDesignItem && (
               <>
+                {selectedDesignControl && selectedDesignControl !== selectedDesignElement && selectedDesignControl.dataset.designItem && (
+                  <button type="button" onClick={() => setSelectedDesignItem(selectedDesignControl.dataset.designItem || '')}>
+                    {language === 'ar' ? 'تحديد الزر أو الرابط بالكامل' : 'Select the whole button or link'}
+                  </button>
+                )}
                 <div className="page-designer-item-colors">
                   <label>{language === 'ar' ? 'لون العنصر' : 'Element color'}<input type="color" value={selectedDesignItemStyle.color || (theme === 'dark' ? '#edf4ef' : '#26332b')} onChange={(event) => updateSelectedDesignItemField('color', event.target.value)} /></label>
                   <label>{language === 'ar' ? 'لون الخلفية' : 'Background color'}<input type="color" value={selectedDesignItemStyle.background || (theme === 'dark' ? '#202820' : '#fffefa')} onChange={(event) => updateSelectedDesignItemField('background', event.target.value)} /></label>
@@ -2865,10 +2914,13 @@ export default function App() {
                 <label className="page-designer-item-text">
                   {language === 'ar' ? 'نص العنصر' : 'Element text'}
                   <input
-                    value={selectedDesignItemStyle.text ?? selectedDesignElementText}
+                    value={selectedDesignItemStyle.text?.[language] ?? selectedDesignElementText}
                     maxLength={240}
                     disabled={!selectedDesignCanEditText}
-                    onChange={(event) => updateSelectedDesignItemField('text', event.target.value)}
+                    onChange={(event) => updateSelectedDesignItemField('text', {
+                      ...selectedDesignItemStyle.text,
+                      [language]: event.target.value,
+                    })}
                   />
                 </label>
                 {!selectedDesignCanEditText && <small className="page-designer-help">{language === 'ar' ? 'اختر النص نفسه لتعديله، أو غيّر ألوان العنصر وحجمه.' : 'Select the text itself to edit it, or adjust this element’s colors and size.'}</small>}
