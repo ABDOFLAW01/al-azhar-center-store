@@ -13,7 +13,9 @@ type PageDesign = {
   radius: number
   depth: number
   offsets: Record<string, { x: number; y: number }>
+  items: Record<string, PageDesignItem>
 }
+type PageDesignItem = { color?: string; background?: string; fontSize?: number; fontWeight?: number; radius?: number; text?: string }
 type User = { id: string; name: string; email: string; phone: string; role: 'CUSTOMER'|'ADMIN'; avatar_url: string; accent_color: string; font_scale: FontScale }
 type AdminAccount = {
   id: string; name: string; email: string; phone: string; role: User['role']
@@ -50,11 +52,66 @@ type PaymentResult = { paymentStatus: 'PENDING'|'PAID'|'FAILED'|'EXPIRED'|'REVIE
 const pageDesignIds: PageDesignId[] = ['home','catalog','product','cart','checkout','account','about','contact','payment-result']
 const emptyPageDesign = (): PageDesign => ({
   background: '', accent: '', text: '', card: '', buttonBackground: '', buttonText: '',
-  radius: 12, depth: 0, offsets: {},
+  radius: 12, depth: 0, offsets: {}, items: {},
 })
 const emptyPageDesigns = (): Record<PageDesignId, PageDesign> =>
   Object.fromEntries(pageDesignIds.map((id) => [id, emptyPageDesign()])) as Record<PageDesignId, PageDesign>
 const isHexColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+const designableElementSelector = 'button,a,h1,h2,h3,h4,p,li,small,strong,b,em,span'
+const originalDesignText = new WeakMap<HTMLElement, { nodes: Node[]; values: string[] }>()
+
+function designKeyHash(value: string) {
+  let first = 2166136261
+  let second = 0x9e3779b9
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value.charCodeAt(index)
+    first = Math.imul(first ^ character, 16777619)
+    second = Math.imul(second ^ character, 2246822519)
+  }
+  return `${(first >>> 0).toString(36)}${(second >>> 0).toString(36)}`
+}
+
+function assignDesignItemKeys(root: HTMLElement, page: PageDesignId) {
+  for (const element of root.querySelectorAll<HTMLElement>(designableElementSelector)) {
+    if (element.dataset.designItem || element.closest('.page-designer')) continue
+    let parent = element.parentElement
+    while (parent && parent !== root && !parent.dataset.designItem) parent = parent.parentElement
+    const path: string[] = []
+    let current: HTMLElement | null = element
+    while (current && current !== parent) {
+      const siblings = current.parentElement
+        ? Array.from(current.parentElement.children).filter((sibling) => sibling.tagName === current?.tagName)
+        : []
+      path.unshift(`${current.tagName.toLowerCase()}-${siblings.indexOf(current)}`)
+      current = current.parentElement
+    }
+    const context = parent?.dataset.designItem || page
+    element.dataset.designItem = `item-${designKeyHash(`${context}:${path.join('/')}`)}`
+  }
+}
+
+function directTextNodes(element: HTMLElement) {
+  return Array.from(element.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE)
+}
+
+function applyDesignItemText(element: HTMLElement, value?: string) {
+  const nodes = directTextNodes(element)
+  let original = originalDesignText.get(element)
+  if (!original || original.nodes.length !== nodes.length || original.nodes.some((node, index) => node !== nodes[index])) {
+    original = { nodes, values: nodes.map((node) => node.nodeValue || '') }
+    originalDesignText.set(element, original)
+  }
+  if (value === undefined) {
+    nodes.forEach((node, index) => { node.nodeValue = original?.values[index] ?? '' })
+    return
+  }
+  if (nodes.length > 0) {
+    nodes[0].nodeValue = value
+    for (const node of nodes.slice(1)) node.nodeValue = ''
+  } else if (element.childElementCount === 0) {
+    element.textContent = value
+  }
+}
 
 function parsePageDesigns(serialized?: string): Record<PageDesignId, PageDesign> {
   const designs = emptyPageDesigns()
@@ -82,6 +139,20 @@ function parsePageDesigns(serialized?: string): Record<PageDesignId, PageDesign>
           x: Math.max(-300, Math.min(300, Math.round(offset.x))),
           y: Math.max(-300, Math.min(300, Math.round(offset.y))),
         }
+      }
+    }
+    if (source.items && typeof source.items === 'object' && !Array.isArray(source.items)) {
+      for (const [key, value] of Object.entries(source.items as Record<string, unknown>).slice(0, 1000)) {
+        if (!/^[a-zA-Z0-9_-]{1,80}$/.test(key) || !value || typeof value !== 'object' || Array.isArray(value)) continue
+        const item = value as Record<string, unknown>
+        const savedItem: PageDesignItem = {}
+        if (isHexColor(item.color)) savedItem.color = item.color
+        if (isHexColor(item.background)) savedItem.background = item.background
+        if (typeof item.fontSize === 'number' && Number.isInteger(item.fontSize)) savedItem.fontSize = Math.max(8, Math.min(64, item.fontSize))
+        if (typeof item.fontWeight === 'number' && [400,500,600,700,800].includes(item.fontWeight)) savedItem.fontWeight = item.fontWeight
+        if (typeof item.radius === 'number' && Number.isInteger(item.radius)) savedItem.radius = Math.max(0, Math.min(32, item.radius))
+        if (typeof item.text === 'string') savedItem.text = item.text.slice(0, 240)
+        if (Object.keys(savedItem).length > 0) design.items[key] = savedItem
       }
     }
   }
@@ -769,7 +840,20 @@ export default function App() {
   const activePageDesign = designEditorOpen ? pageDesignDrafts[designPage] : activeDesignPage ? savedPageDesigns[activeDesignPage] : noActivePageDesign
   const pageDesignIsCustom = Boolean(activeDesignPage) && (Object.values(activePageDesign).some((value) => typeof value === 'string' && value !== '')
     || activePageDesign.radius !== 12 || activePageDesign.depth !== 0 || Object.keys(activePageDesign.offsets).length > 0
+    || Object.keys(activePageDesign.items).length > 0
   )
+  const selectedDesignItemStyle = activePageDesign.items[selectedDesignItem] || {}
+  const selectedDesignElement = selectedDesignItem
+    ? Array.from(document.querySelectorAll<HTMLElement>('[data-design-item]')).find((element) => element.dataset.designItem === selectedDesignItem) || null
+    : null
+  const selectedDesignElementText = selectedDesignElement
+    ? directTextNodes(selectedDesignElement).map((node) => node.nodeValue || '').join('').trim()
+    : ''
+  const selectedDesignElementName = selectedDesignElement
+    ? `${selectedDesignElement.tagName.toLowerCase()}${selectedDesignElementText ? ` · ${selectedDesignElementText}` : ''}`
+    : ''
+  const selectedDesignCanEditText = Boolean(selectedDesignElement
+    && (directTextNodes(selectedDesignElement).length > 0 || selectedDesignElement.childElementCount === 0))
 
   useEffect(() => {
     Promise.all([api('/api/categories'), api('/api/products'), api('/api/auth/me'), api('/api/settings'), api('/api/site-sections'), api('/api/payments/options')])
@@ -912,10 +996,19 @@ export default function App() {
     root.style.setProperty('--page-design-radius', `${activePageDesign.radius}px`)
     root.style.setProperty('--page-design-depth', `${activePageDesign.depth}px`)
 
-    document.querySelectorAll<HTMLElement>('[data-design-item]').forEach((element) => {
+    const appRoot = document.querySelector<HTMLElement>('.app')
+    if (appRoot) assignDesignItemKeys(appRoot, activeDesignPage || 'home')
+    appRoot?.querySelectorAll<HTMLElement>('[data-design-item]').forEach((element) => {
       const key = element.dataset.designItem || ''
       const offset = activePageDesign.offsets[key]
+      const itemStyle = activePageDesign.items[key]
       element.style.translate = offset ? `${offset.x / 10}vw ${offset.y / 10}vh` : ''
+      element.style.color = itemStyle?.color || ''
+      element.style.backgroundColor = itemStyle?.background || ''
+      element.style.fontSize = itemStyle?.fontSize ? `${itemStyle.fontSize}px` : ''
+      element.style.fontWeight = itemStyle?.fontWeight ? String(itemStyle.fontWeight) : ''
+      element.style.borderRadius = itemStyle?.radius !== undefined ? `${itemStyle.radius}px` : ''
+      applyDesignItemText(element, itemStyle?.text)
       element.toggleAttribute('data-design-selected', designEditorOpen && key === selectedDesignItem)
     })
   }, [activeDesignPage, activePageDesign, appliedAccentColor, designEditorOpen, pageDesignIsCustom, selectedDesignItem, theme, view])
@@ -1125,6 +1218,31 @@ export default function App() {
       ...current,
       [designPage]: { ...current[designPage], [key]: value },
     }))
+  }
+
+  function updateSelectedDesignItemField(field: keyof PageDesignItem, value: string | number | undefined) {
+    if (!selectedDesignItem) return
+    setPageDesignDrafts((current) => {
+      const items = { ...current[designPage].items }
+      const item = { ...items[selectedDesignItem] }
+      if (value === undefined) delete item[field]
+      else Object.assign(item, { [field]: value })
+      if (Object.keys(item).length > 0) items[selectedDesignItem] = item
+      else delete items[selectedDesignItem]
+      return { ...current, [designPage]: { ...current[designPage], items } }
+    })
+  }
+
+  function resetSelectedDesignItem() {
+    if (!selectedDesignItem) return
+    setPageDesignDrafts((current) => {
+      const offsets = { ...current[designPage].offsets }
+      const items = { ...current[designPage].items }
+      delete offsets[selectedDesignItem]
+      delete items[selectedDesignItem]
+      return { ...current, [designPage]: { ...current[designPage], offsets, items } }
+    })
+    setSelectedDesignItem('')
   }
 
   async function publishPageDesign() {
@@ -1723,7 +1841,7 @@ export default function App() {
             {products.length > 0 ? (
               <div className="product-grid home-product-grid">
                 {products.slice(0, 6).map((product) => (
-                  <article className="product-card" key={product.id}>
+                  <article className="product-card" key={product.id} data-design-item={`home-product-${product.id}`}>
                     {product.is_featured === 1 && <span className="badge">{tx('الأكثر طلباً')}</span>}
                     <ProductArt product={product} language={language} />
                     <small>{tx(product.category_name)}</small>
@@ -2736,14 +2854,44 @@ export default function App() {
           </label>
 
           <div className="page-designer-selection">
-            <b>{language === 'ar' ? 'العنصر المحدد' : 'Selected element'}: {selectedDesignItem || (language === 'ar' ? 'لا يوجد — اضغط على عنصر بالمعاينة' : 'None — select an item in the preview')}</b>
-            <p>{language === 'ar' ? 'اضغط على أي إطار بنفسجي في المعاينة واسحبه للمكان المطلوب.' : 'Select a purple-outlined item in the preview and drag it into place.'}</p>
+            <b>{language === 'ar' ? 'العنصر المحدد' : 'Selected element'}: {selectedDesignItem ? selectedDesignElementName || selectedDesignItem : (language === 'ar' ? 'لا يوجد — اضغط على زر أو نص بالمعاينة' : 'None — select a button or text in the preview')}</b>
+            <p>{language === 'ar' ? 'اضغط على الزر أو النص المطلوب لتحديده، أو اسحبه لتغيير مكانه.' : 'Select a button or text to edit it, or drag it to reposition it.'}</p>
             {selectedDesignItem && (
-              <button type="button" onClick={() => setPageDesignDrafts((current) => {
-                const offsets = { ...current[designPage].offsets }
-                delete offsets[selectedDesignItem]
-                return { ...current, [designPage]: { ...current[designPage], offsets } }
-              })}>{language === 'ar' ? 'إرجاع العنصر لمكانه' : 'Reset element position'}</button>
+              <>
+                <div className="page-designer-item-colors">
+                  <label>{language === 'ar' ? 'لون العنصر' : 'Element color'}<input type="color" value={selectedDesignItemStyle.color || (theme === 'dark' ? '#edf4ef' : '#26332b')} onChange={(event) => updateSelectedDesignItemField('color', event.target.value)} /></label>
+                  <label>{language === 'ar' ? 'لون الخلفية' : 'Background color'}<input type="color" value={selectedDesignItemStyle.background || (theme === 'dark' ? '#202820' : '#fffefa')} onChange={(event) => updateSelectedDesignItemField('background', event.target.value)} /></label>
+                </div>
+                <label className="page-designer-item-text">
+                  {language === 'ar' ? 'نص العنصر' : 'Element text'}
+                  <input
+                    value={selectedDesignItemStyle.text ?? selectedDesignElementText}
+                    maxLength={240}
+                    disabled={!selectedDesignCanEditText}
+                    onChange={(event) => updateSelectedDesignItemField('text', event.target.value)}
+                  />
+                </label>
+                {!selectedDesignCanEditText && <small className="page-designer-help">{language === 'ar' ? 'اختر النص نفسه لتعديله، أو غيّر ألوان العنصر وحجمه.' : 'Select the text itself to edit it, or adjust this element’s colors and size.'}</small>}
+                <label className="page-designer-range">
+                  <span>{language === 'ar' ? 'حجم الخط' : 'Font size'} <b>{selectedDesignItemStyle.fontSize ?? 16}px</b></span>
+                  <input type="range" min="8" max="64" value={selectedDesignItemStyle.fontSize ?? 16} onChange={(event) => updateSelectedDesignItemField('fontSize', Number(event.target.value))} />
+                </label>
+                <label className="page-designer-item-text">
+                  {language === 'ar' ? 'سُمك الخط' : 'Font weight'}
+                  <select value={selectedDesignItemStyle.fontWeight ?? 400} onChange={(event) => updateSelectedDesignItemField('fontWeight', Number(event.target.value))}>
+                    <option value={400}>{language === 'ar' ? 'عادي' : 'Regular'}</option>
+                    <option value={500}>{language === 'ar' ? 'متوسط' : 'Medium'}</option>
+                    <option value={600}>{language === 'ar' ? 'شبه عريض' : 'Semi-bold'}</option>
+                    <option value={700}>{language === 'ar' ? 'عريض' : 'Bold'}</option>
+                    <option value={800}>{language === 'ar' ? 'عريض جدًا' : 'Extra bold'}</option>
+                  </select>
+                </label>
+                <label className="page-designer-range">
+                  <span>{language === 'ar' ? 'استدارة العنصر' : 'Element radius'} <b>{selectedDesignItemStyle.radius ?? 0}px</b></span>
+                  <input type="range" min="0" max="32" value={selectedDesignItemStyle.radius ?? 0} onChange={(event) => updateSelectedDesignItemField('radius', Number(event.target.value))} />
+                </label>
+                <button type="button" onClick={resetSelectedDesignItem}>{language === 'ar' ? 'إرجاع العنصر المحدد للوضع الأصلي' : 'Reset selected element'}</button>
+              </>
             )}
           </div>
 

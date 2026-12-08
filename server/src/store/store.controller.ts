@@ -30,7 +30,8 @@ const editableSettings = new Set([
 ])
 const pageDesignPages = new Set(['home','catalog','product','cart','checkout','account','about','contact','payment-result'])
 const pageDesignColorFields = new Set(['background','accent','text','card','buttonBackground','buttonText'])
-const pageDesignFields = new Set([...pageDesignColorFields,'radius','depth','offsets'])
+const pageDesignItemFields = new Set(['color','background','fontSize','fontWeight','radius','text'])
+const pageDesignFields = new Set([...pageDesignColorFields,'radius','depth','offsets','items'])
 
 function validatePageDesigns(serialized: string) {
   let parsed: unknown
@@ -74,6 +75,40 @@ function validatePageDesigns(serialized: string) {
           || typeof point.x !== 'number' || !Number.isInteger(point.x) || point.x < -300 || point.x > 300
           || typeof point.y !== 'number' || !Number.isInteger(point.y) || point.y < -300 || point.y > 300) {
           throw new BadRequestException('إزاحة العنصر غير صحيحة')
+        }
+      }
+    }
+    if (design.items !== undefined) {
+      if (!design.items || typeof design.items !== 'object' || Array.isArray(design.items)) {
+        throw new BadRequestException('إعدادات العناصر غير صحيحة')
+      }
+      const items = design.items as Record<string, unknown>
+      if (Object.keys(items).length > 1000) throw new BadRequestException('عدد العناصر المصممة أكبر من المسموح')
+      for (const [key, value] of Object.entries(items)) {
+        if (!/^[a-zA-Z0-9_-]{1,80}$/.test(key) || !value || typeof value !== 'object' || Array.isArray(value)) {
+          throw new BadRequestException('إعداد العنصر غير صحيح')
+        }
+        const item = value as Record<string, unknown>
+        if (Object.keys(item).some((field) => !pageDesignItemFields.has(field))) {
+          throw new BadRequestException('خاصية العنصر غير مدعومة')
+        }
+        for (const field of ['color','background'] as const) {
+          const color = item[field]
+          if (color !== undefined && color !== '' && (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color))) {
+            throw new BadRequestException('لون العنصر غير صحيح')
+          }
+        }
+        if (item.fontSize !== undefined && (typeof item.fontSize !== 'number' || !Number.isInteger(item.fontSize) || item.fontSize < 8 || item.fontSize > 64)) {
+          throw new BadRequestException('حجم خط العنصر غير صحيح')
+        }
+        if (item.fontWeight !== undefined && (typeof item.fontWeight !== 'number' || ![400,500,600,700,800].includes(item.fontWeight))) {
+          throw new BadRequestException('سُمك خط العنصر غير صحيح')
+        }
+        if (item.radius !== undefined && (typeof item.radius !== 'number' || !Number.isInteger(item.radius) || item.radius < 0 || item.radius > 32)) {
+          throw new BadRequestException('استدارة العنصر غير صحيحة')
+        }
+        if (item.text !== undefined && (typeof item.text !== 'string' || item.text.length > 240)) {
+          throw new BadRequestException('نص العنصر غير صحيح')
         }
       }
     }
