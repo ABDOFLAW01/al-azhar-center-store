@@ -507,7 +507,7 @@ export class StoreController {
         if (updated.changes === 0) throw new BadRequestException(`لم تعد كمية ${item.name} متاحة بالكامل`)
       }
     })
-    return { ...(await this.order(orderId)), ...(checkout ? { checkoutUrl: checkout.checkoutUrl } : {}) }
+    return { ...(await this.orderDetails(orderId)), ...(checkout ? { checkoutUrl: checkout.checkoutUrl } : {}) }
   }
 
   @Get('orders/mine')
@@ -518,9 +518,18 @@ export class StoreController {
   }
 
   @Get('orders/:id')
-  async order(@Param('id') id: string) {
+  async order(@Req() req: Request, @Param('id') id: string) {
+    const record = await this.database.db.prepare('SELECT id,user_id FROM orders WHERE id=?').get(id) as { id: string; user_id: string | null } | undefined
+    const actor = await this.user(req)
+    if (!record || !actor || (actor.role !== 'ADMIN' && record.user_id !== actor.id)) {
+      throw new NotFoundException('الطلب غير موجود')
+    }
+    return this.orderDetails(id)
+  }
+
+  private async orderDetails(id: string) {
     const order = await this.database.db.prepare('SELECT * FROM orders WHERE id=?').get(id)
-    if (!order) throw new BadRequestException('الطلب غير موجود')
+    if (!order) throw new NotFoundException('الطلب غير موجود')
     const items = await this.database.db.prepare('SELECT * FROM order_items WHERE order_id=?').all(id)
     return { ...(order as object), items }
   }
@@ -791,7 +800,7 @@ export class StoreController {
     const allowed = ['PENDING','CONFIRMED','SHIPPED','DELIVERED','CANCELLED']
     if (!allowed.includes(body.status)) throw new BadRequestException('حالة الطلب غير صحيحة')
     await this.database.db.prepare('UPDATE orders SET status=? WHERE id=?').run(body.status,id)
-    return this.order(id)
+    return this.orderDetails(id)
   }
 
   @Post('admin/products')

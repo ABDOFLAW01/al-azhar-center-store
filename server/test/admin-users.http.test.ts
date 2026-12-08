@@ -54,6 +54,7 @@ test('admin can disable and permanently delete customer accounts safely', async 
 
     const adminCookie = await register('admin@example.test')
     const customerCookie = await register('customer@example.test')
+    const otherCustomerCookie = await register('other@example.test')
     const adminId = database.db.prepare('SELECT id FROM users WHERE email=?').get('admin@example.test') as { id: string }
     const customerId = database.db.prepare('SELECT id FROM users WHERE email=?').get('customer@example.test') as { id: string }
     database.db.prepare("UPDATE users SET role='ADMIN' WHERE id=?").run(adminId.id)
@@ -179,6 +180,15 @@ test('admin can disable and permanently delete customer accounts safely', async 
     assert.equal(order.response.status, 201)
     assert.equal(order.data.payment_method, 'COD')
     assert.equal(order.data.payment_status, 'NOT_REQUIRED')
+    const anonymousOrderLookup = await request(`/api/orders/${order.data.id}`)
+    assert.equal(anonymousOrderLookup.response.status, 404)
+    const otherCustomerOrderLookup = await request(`/api/orders/${order.data.id}`, 'GET', undefined, otherCustomerCookie)
+    assert.equal(otherCustomerOrderLookup.response.status, 404)
+    const ownerOrderLookup = await request(`/api/orders/${order.data.id}`, 'GET', undefined, customerCookie)
+    assert.equal(ownerOrderLookup.response.status, 200)
+    assert.equal(ownerOrderLookup.data.address, 'Test address')
+    const adminOrderLookup = await request(`/api/orders/${order.data.id}`, 'GET', undefined, adminCookie)
+    assert.equal(adminOrderLookup.response.status, 200)
     const ordersBeforeDelivery = await request('/api/admin/orders', 'GET', undefined, adminCookie)
     assert.ok(ordersBeforeDelivery.data.some((item: any) => item.id === order.data.id))
     const deliveredOrder = await request(`/api/admin/orders/${order.data.id}/status`, 'PATCH', { status: 'DELIVERED' }, adminCookie)
